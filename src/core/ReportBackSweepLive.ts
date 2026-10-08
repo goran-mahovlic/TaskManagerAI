@@ -23,6 +23,8 @@ import {
   type ReportBackTaskView, type SweepDeps, type SweepResult,
 } from './ReportBackTask'
 import { stanjePutanja } from './paths'
+import { procitajTajnu } from './ConfigModul'
+import { loadTelegramConfig, telegramConfigPath } from '../TelegramConfig'
 
 const HOME = process.env.HOME || homedir()
 
@@ -31,11 +33,20 @@ export function sentLogPath(): string {
   return process.env.REGOC_REPORT_BACK_LOG || stanjePutanja('report_back_sent.jsonl')
 }
 
-/** Postavke bota čita samo ova funkcija; vrijednost nikad ne izlazi iz modula. */
-function telegramToken(): string | null {
+/**
+ * Token bota za dojavu. Izvor je postavka PAKETA (`TelegramConfig` → spremište tajni), isti
+ * token kao obavijesti ploče (TASK-5361). Stara datoteka glavnog sustava je samo zadnji
+ * pokušaj; čvor bez nje radi na postavci paketa.
+ * Vrijednost ide samo pozivatelju u memoriju, nikad u ispis.
+ */
+export function reportBackToken(o: { configPath?: string; credPath?: string; legacyPath?: string } = {}): string | null {
+  const cfg = loadTelegramConfig(o.configPath ?? telegramConfigPath())
+  const ime = cfg.botTokenEnv || 'TELEGRAM_BOT_TOKEN'
+  const paket = (o.credPath ? procitajTajnu(ime, o.credPath) : procitajTajnu(ime)) || cfg.botToken || ''
+  if (paket) return paket
   try {
-    const cfg = JSON.parse(readFileSync(join(HOME, '.claude', 'telegram.json'), 'utf-8'))
-    return cfg?.botToken || null
+    const stara = JSON.parse(readFileSync(o.legacyPath ?? join(HOME, '.claude', 'telegram.json'), 'utf-8'))
+    return stara?.botToken || null
   } catch { return null }
 }
 
@@ -44,7 +55,7 @@ function telegramToken(): string | null {
  * neisporučena poruka koja se knjiži kao poslana je tiši gubitak od nikakve.
  */
 export function sendTelegramSync(chatId: number, text: string): boolean {
-  const token = telegramToken()
+  const token = reportBackToken()
   if (!token) return false
   try {
     const r = Bun.spawnSync([

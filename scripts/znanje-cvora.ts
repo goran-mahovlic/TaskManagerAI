@@ -32,6 +32,7 @@ import {
   dokumentAgenti, dokumentProjekti, dokumentRazgovor, dokumentStanje, dokumentZadatak, imaTajnu,
   planUpisa, sha, vaznost, type PotezRazgovora,
 } from '../src/znanje/Cvor'
+import { isRagEnabled, loadMemoryConfig } from '../src/rag/memory-config'
 
 const KORIJEN = join(import.meta.dir, '..')
 const HOME = process.env.HOME || homedir()
@@ -100,17 +101,21 @@ async function memorijaPostavke(o: Okolina, a: Argumenti): Promise<{ url: string
 
 // ─── mogućnosti (§6.1) ───────────────────────────────────────────────────────
 
+/**
+ * Mogućnost `rag`: memory-config PAKETA (`rag.enabled`, uživo s diska) ili `TM_CHROMA_HOST`
+ * instance. Prije se pitala PAI vještina izvan paketa (CORE/Tools/lib) (TASK-5361) — čvor bez
+ * nje imao je rag samo preko TM_CHROMA_HOST.
+ */
+export function ragMogucnost(postavke: Record<string, string>): boolean {
+  let rag = false
+  try { rag = isRagEnabled(loadMemoryConfig({ reload: true })) } catch { /* nečitljiva postavka */ }
+  return rag || !!postavke.TM_CHROMA_HOST
+}
+
 async function izmjeriMogucnosti(o: Okolina, mem: { url: string }): Promise<Record<string, boolean>> {
   const sustav = sustavDirZa(o)
   const m: Record<string, boolean> = {}
-  // rag: isti izvor kao rag-gate (memory-config rag.enabled), uz TM_CHROMA_* koji ga uključuje u paketu.
-  const gate = join(HOME, '.claude', 'skills', 'CORE', 'Tools', 'lib', 'rag-gate.ts')
-  let rag = false
-  if (existsSync(gate)) {
-    const p = Bun.spawnSync([process.execPath, '-e', `import { ragUkljucen } from ${JSON.stringify(gate)}; console.log(ragUkljucen())`], { stdout: 'pipe', stderr: 'pipe' })
-    rag = p.stdout.toString().trim() === 'true'
-  }
-  m.rag = rag || !!o.postavke.TM_CHROMA_HOST
+  m.rag = ragMogucnost(o.postavke)
   try { m.memorija = (await fetch(`${mem.url}/health`, { signal: AbortSignal.timeout(5000) })).ok } catch { m.memorija = false }
   // Vjerodajnice: SAMO ime ključa (vrijednost se ne čita u varijablu niti ispisuje).
   const cred = o.postavke.TM_CREDENTIALS || join(sustav, 'credentials.env')

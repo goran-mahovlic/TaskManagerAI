@@ -81,10 +81,9 @@ describe('dokumenti čvora', () => {
 })
 
 describe('znanje-cvora.ts pod systemd (PATH bez bun-a)', () => {
-  test('podproces bun-a ide preko process.execPath, ne preko PATH-a', () => {
+  test('nema podprocesa bun-a preko PATH-a (rag se pita u procesu, TASK-5361)', () => {
     const izvor = require('fs').readFileSync(require('path').join(import.meta.dir, '..', 'scripts', 'znanje-cvora.ts'), 'utf-8')
     expect(izvor).not.toMatch(/spawnSync\(\['bun'/)
-    expect(izvor).toContain('process.execPath')
   })
 })
 
