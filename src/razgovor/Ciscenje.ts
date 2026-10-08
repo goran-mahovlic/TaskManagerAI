@@ -10,10 +10,24 @@
 // Autor: Malik (Security), TASK-5279.
 
 /** Otvaranje rezerviranih oznaka u tuđem tekstu: `[` → `(`, pa oznaka ostaje čitljiva, ali nije oznaka. */
-const OZNAKA = /\[(?=\s*(?:\/|OD\s*:|OD\s+BOTA|MEMORIJA|PRO[ČC]ITANO|PRETHODNI\s+KONTEKST|\[?\s*SEND_DOC))/giu
+const OZNAKA = /\[(?=\s*(?:\/|OD\s*:|OD\s+BOTA|MEMORIJA|PRO[ČC]ITANO|PRETHODNI\s+KONTEKST))/giu
+
+/**
+ * SEND_DOC se ne neutralizira u `((SEND_DOC: …]]` (TASK-5350): taj oblik model u memoriji vidi uz
+ * činjenicu „(( )) se ne prepoznaje" i prepisuje ga kao pogrešnu oznaku. Cijela oznaka postaje
+ * `‹SEND_DOC-oznaka: …›`, a ostatak (nezatvoreno, `[SEND_DOC`) `‹SEND_DOC-oznaka›` — bez ijedne zagrade.
+ * Nijedan kvantifikator ne dijeli ulaz sa susjednim (razmake sadržaja reže `trim`), a sadržaj ne
+ * prelazi `[`, pa je rad linearan: tuđi tekst je napadačev, a `\s*([^\]]*?)\s*` na nezatvorenoj
+ * oznaci s 5000 razmaka vrtio je 72 s. Ugniježđena oznaka neutralizira se iznutra prema van.
+ */
+const SEND_DOC_CIJELA = /\[\s*\[\s*SEND_DOC\s*:([^[\]]*)\]\]/giu
+const SEND_DOC_OSTATAK = /\[\s*(?:\[\s*)?SEND_DOC\b/giu
 
 export function neutralizirajTekst(t: string): string {
-  return t.replace(OZNAKA, '(')
+  return t
+    .replace(SEND_DOC_CIJELA, (_, sadrzaj: string) => `‹SEND_DOC-oznaka: ${sadrzaj.trim()}›`)
+    .replace(SEND_DOC_OSTATAK, '‹SEND_DOC-oznaka›')
+    .replace(OZNAKA, '(')
 }
 
 /** Ime pošiljatelja u jednom retku, bez zagrada — `[OD: ime]` se ne može zatvoriti ni prelomiti. */
