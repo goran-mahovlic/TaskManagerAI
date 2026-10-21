@@ -14929,7 +14929,7 @@ async function handleUpdateTask(taskId: string, req: Request): Promise<Response>
  * čiji je deklarirani pozadinski posao (REGOC-POZADINA) završio, pao ili mu je istekao rok.
  * Audit: `task_history` (blocked_review, changed_by = pozivatelj) i bilješka s istim imenom.
  */
-const RECLAIM_IZ_BLOCKED_SMIJU = ['revizija-blokiranih', 'covjek', 'pozadina-gotova']
+const RECLAIM_IZ_BLOCKED_SMIJU = ['revizija-blokiranih', 'covjek', 'pozadina-gotova', 'voditelj-lanca']
 
 async function handleReclaimTask(taskId: string, req: Request): Promise<Response> {
   const json = (body: unknown, status: number) =>

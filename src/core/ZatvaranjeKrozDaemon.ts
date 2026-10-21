@@ -108,7 +108,7 @@ export function pozivateljZatvaranja(
 // ─── Povrat iz blocked (`POST /reclaim`, TASK-5334, nalaz TASK-5329 N3) ───────
 
 /** `by` koje šalje daemon (RevizijaBlokiranih, PozadinaPovrat) — dokazuju se ključem zatvarača. */
-export const POVRAT_DAEMONSKI = ['revizija-blokiranih', 'pozadina-gotova']
+export const POVRAT_DAEMONSKI = ['revizija-blokiranih', 'pozadina-gotova', 'voditelj-lanca']
 export const putPovrata = () => join(dataDir(), 'povrat_uloge.jsonl')
 
 /**

@@ -340,7 +340,7 @@ describe('TASK-5334 (nalaz TASK-5329) — uloge zatvaranja i povrata', () => {
   })
   test('N3: daemonski by bez ključa — sjena dopušta i bilježi, provedba odbija 403', () => {
     const k = 'k'.repeat(48)
-    for (const by of ['revizija-blokiranih', 'pozadina-gotova']) {
+    for (const by of ['revizija-blokiranih', 'pozadina-gotova', 'voditelj-lanca']) {
       const s = ovlastPovrata({ by, zaglavlja: h({}), token: k, live: false })
       expect(s.dopusti).toBe(true)
       expect(s.zapis).toMatchObject({ by, nacin: 'shadow', kljuc: false })
