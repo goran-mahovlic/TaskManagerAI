@@ -520,6 +520,23 @@ Dodatne provjere čvora (npr. svježina koda, bootcheck) idu kao `--svjezina 'na
 `--bootcheck 'naredba'`. Skripta je samostalna, pa radi i kad se pošalje kroz stdin na čvor sa
 starim stablom. Izlaz `0` = `CVOR OK`, `1` = `CVOR PAD`, 10–17 = korak koji je pao.
 
+**Samo vraćanje pri padu (`--vrati-na-pad`).** Bez zastavice čvor nakon pada ostaje na novom
+commitu, a log ispiše naredbu za vraćanje. Sa zastavicom skripta tu naredbu izvede sama. Kad padne
+brana stabla (`16`), restart (`17`) ili provjere/bootcheck (`1`), radi `checkout -f` na prethodni
+commit (lokalno stanje čuva se kao u koraku checkouta), restart i iste provjere protiv starog
+commita. Koraci se u `koraci.jsonl` bilježe kao `V1-vracanje` i `V2-provjere`.
+
+```bash
+bash scripts/nadogradi.sh --git origin --grana main --bootcheck 'bash scripts/bootcheck.sh --cekaj 30' --vrati-na-pad
+```
+
+Izlaz `20` = `CVOR VRACENO` (čvor radi na starom commitu), `21` = `CVOR VRACANJE PALO` (ni stari
+commit ne prolazi provjere, pa je potreban čovjek). **Baza se ne vraća automatski**, jer bi se
+izgubili upisi nastali nakon kopije. Kad pad kaže da proces drži drugu bazu ili da se broj zadataka
+promijenio, log ispiše gotovu naredbu (zaustavi uslugu → `cp` iz `$TM_HOME/backup/nadogradnja/<vrijeme>/`
+→ pokreni). Ako se promijenio `bun.lock`, `node_modules` ostaje s nove inačice, a log savjetuje
+`bun install --frozen-lockfile`.
+
 **Ručno (bez usluge):**
 
 ```bash

@@ -18,6 +18,9 @@
 #   --bootcheck 'NAR'  dodatna provjera nakon podizanja; izlaz 0 = prolaz
 #   --prevedi          jednokratno: stablo još nije git (git init pa isto)
 #   --suho             dohvati izvor i javi STARO → NOVO i razliku; ništa ne mijenja
+#   --vrati-na-pad     pad N6/N7/N8 (izlaz 16/17/1) → sam checkout -f STARO (lokalno stanje kao u N4),
+#                      restart i ponovne N8 provjere protiv STARO (ADR-0025 P1). Baza se NE vraća
+#                      automatski: kad pad kaže drugu bazu ili broj zadataka, ispiše se gotova naredba.
 #
 # Koraci (svaki ima redak u $TM_HOME/log/nadogradnja/<vrijeme>/koraci.jsonl, format P3.1):
 #   N1 izvor · N2 stanje prije (MainPID, baza koju proces stvarno drži, broj zadataka) ·
@@ -28,12 +31,13 @@
 #   broj zadataka prije = poslije, git čist i na traženom commitu.
 # Samostalna skripta (bez zapis.sh i buna za log): radi i kad je stablo na čvoru staro ili pokvareno.
 # Izlaz: 0 „CVOR OK" · 1 „CVOR PAD" (provjere) · 2 uporaba · 10 nema stabla · 11 nije git ·
-#        12 dohvat izvora · 13 kopija · 14 checkout · 16 brana stabla · 17 restart.
+#        12 dohvat izvora · 13 kopija · 14 checkout · 16 brana stabla · 17 restart ·
+#        uz --vrati-na-pad: 20 „CVOR VRACENO" (čvor radi na STARO) · 21 „CVOR VRACANJE PALO".
 set -uo pipefail
 export LC_NUMERIC=C LC_ALL="${LC_ALL:-C}"
 
 IZVOR=""; REMOTE=""; BUNDLE=""; GRANA=main; U_GRANU=""; SHA=""; PAKET=""; USLUGA=regoc-taskmanager; VRATA=""
-LOKALNO=""; SVJEZINA=""; BOOTCHECK=""; PREVEDI=0; SUHO=0
+LOKALNO=""; SVJEZINA=""; BOOTCHECK=""; PREVEDI=0; SUHO=0; VRATI=0; U_VRACANJU=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --git)       IZVOR=git; REMOTE="${2:-}"; shift ;;
@@ -49,7 +53,8 @@ while [ $# -gt 0 ]; do
     --bootcheck) BOOTCHECK="${2:-}"; shift ;;
     --prevedi)   PREVEDI=1 ;;
     --suho)      SUHO=1 ;;
-    -h|--help)   sed -n '2,30p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null; exit 0 ;;
+    --vrati-na-pad) VRATI=1 ;;
+    -h|--help)   sed -n '2,/^set -uo/{/^#/p;}' "${BASH_SOURCE[0]:-$0}" 2>/dev/null; exit 0 ;;
     *) echo "nepoznat argument: $1 (pomoć: bash scripts/nadogradi.sh --help)" >&2; exit 2 ;;
   esac
   shift
@@ -103,7 +108,9 @@ rezultat() {   # rezultat ISHOD IZLAZ PORUKA
     "$(js "$1")" "$(js "$KORAK")" "$2" "$(js "$3")" "$(js "$STARO")" "$(js "${SHA:0:12}")" "$(js "$STARI_PID")" "$(js "$NOVI_PID")" \
     "$(js "$PRIJE")" "$(js "$POSLIJE")" "$(js "${B:-}")" "$(js "$OS")" "$(js "$PAKET")" > "$LOG_DIR/nadogradnja-rezultat.json"
 }
-pad() { local k="$1"; shift; log "PREKID ($KORAK): $*"; gotov "$k" "$*"; rezultat pad "$k" "$*"; [ -n "$LOG_DIR" ] && echo "log: $LOG_DIR"; exit "$k"; }
+pad() { local k="$1"; shift; log "PREKID ($KORAK): $*"; gotov "$k" "$*"
+  case "$VRATI$U_VRACANJU:$k" in 10:1|10:16|10:17) vrati "$k" "$*" ;; esac
+  rezultat pad "$k" "$*"; [ -n "$LOG_DIR" ] && echo "log: $LOG_DIR"; exit "$k"; }
 
 # ── platforma: usluga, proces, baza ───────────────────────────────────────────
 main_pid() {
@@ -143,6 +150,99 @@ s_rokom() { local s="$1"; shift
   if command -v timeout >/dev/null 2>&1; then timeout "$s" "$@"
   else perl -e 'my $s=shift; my $p=fork; if(!$p){exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "TERM",$p; waitpid $p,0; exit 124}; alarm $s; waitpid $p,0; exit($?>>8)' "$s" "$@"; fi; }
 http_kod() { curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$VRATA/health" 2>/dev/null; }
+
+# ── koraci kao funkcije (N4, N7, N8 dijele se s vraćanjem, ADR-0025 P1) ───────
+prebaci() {   # prebaci REF — checkout -f na REF uz čuvanje lokalnog stanja iz kopije $B (N4 i vraćanje)
+  git ls-files -v | awk '/^S /{print $2}' | while IFS= read -r f; do git update-index --no-skip-worktree "$f"; done
+  git checkout -q -f -B "$U_GRANU" "$1" || return 1
+  # git-ignorirano lokalno stanje koje je checkout obrisao (bilo praćeno u staroj povijesti) — postojeće se ne prepisuje
+  tar xzkf "$B/lokalno.tgz" 2>/dev/null
+  if [ -f "$LOKALNO" ]; then
+    while IFS= read -r f; do
+      { [ -z "$f" ] || [ "${f:0:1}" = "#" ]; } && continue
+      tar xzf "$B/lokalno.tgz" "$f" 2>/dev/null && git update-index --skip-worktree "$f" && log "lokalno zadržano: $f"
+    done < "$LOKALNO"
+  fi
+  # ono što nije ignorirano, a nije u paketu = stari kod koji je paket izbacio (kopija je u $B)
+  OSTACI="$(git clean -nd | wc -l | tr -d ' ')"; [ "$OSTACI" -gt 0 ] && { git clean -fdq; log "uklonjeno ostataka starog koda: $OSTACI (vidi $B/izvan_paketa.txt)"; }
+  if [ -z "$(git status --porcelain)" ]; then log "git status: čist"; else log "git status NIJE čist:"; log "$(git status --short | head)"; fi
+  return 0
+}
+podigni() {   # podigni PRETHODNI_PID — restart i čekanje novog procesa s HTTP 200 (N7 i vraćanje)
+  local P="$1"
+  T_RESTART="$(date +%s)"
+  restart_usluge 2>&1 | while IFS= read -r r; do log "$r"; done
+  if [ "$P" != 0 ] && kill -0 "$P" 2>/dev/null && ps -o args= -p "$P" 2>/dev/null | grep -q TaskWebUI; then
+    sleep 3
+    kill -0 "$P" 2>/dev/null && { log "stari PID $P preživio restart -> kill -9"; kill -9 "$P"; }
+  fi
+  NOVI_PID=0; HTTP=000
+  for i in $(seq 1 "${NADOGRADI_POKUSAJA:-45}"); do   # ×2 s čekanja novog procesa
+    NOVI_PID="$(main_pid)"; HTTP="$(http_kod)"
+    [ "$NOVI_PID" != 0 ] && [ "$NOVI_PID" != "$P" ] && [ "$HTTP" = 200 ] && break
+    sleep 2
+  done
+  log "MainPID: $P -> $NOVI_PID  start $(ps -o lstart= -p "$NOVI_PID" 2>/dev/null)  HTTP $HTTP"
+  [ "$NOVI_PID" != 0 ] && [ "$NOVI_PID" != "$P" ]
+}
+ne() { OK=0; ZASTO="${ZASTO:+$ZASTO; }$*"; log "✗ $*"; }
+provjere() {   # provjere CILJ_SHA — N8 (i ponovna N8 nakon vraćanja); postavlja OK i ZASTO
+  [ "$HTTP" = 200 ] && log "✓ HTTP $HTTP (127.0.0.1:$VRATA/health)" || ne "HTTP $HTTP na 127.0.0.1:$VRATA/health"
+  DB_NOVA="$(pravi_put "$(baza_procesa "$NOVI_PID")" || true)"
+  [ "$DB_NOVA" = "$DB" ] && log "✓ novi proces koristi istu bazu ($DB)" || ne "novi proces koristi $DB_NOVA, a stari je koristio $DB"
+  OTVORENE="$(otvorene_baze "$NOVI_PID" | while IFS= read -r f; do pravi_put "$f"; done | tr '\n' ' ')"
+  log "otvorene baze: ${OTVORENE:-—}"
+  case " $OTVORENE " in *" $DB "*) log "✓ proces drži $DB" ;; *) ne "proces ne drži $DB" ;; esac
+  STAROST="$(starost_s "$NOVI_PID")"
+  if [ -n "$STAROST" ] && [ "$STAROST" -le $(( $(date +%s) - T_RESTART + 2 )) ]; then log "✓ svjež: proces star ${STAROST} s, pokrenut nakon checkouta"
+  else ne "proces $NOVI_PID star ${STAROST:-?} s — stariji od restarta"; fi
+  if [ -n "$SVJEZINA" ]; then
+    n="${SVJEZINA//\{PID\}/$NOVI_PID}"; n="${n//\{PAKET\}/$PAKET}"
+    bash -c "$n" 2>&1 | tail -3 | while IFS= read -r r; do log "  $r"; done
+    k="${PIPESTATUS[0]}"; [ "$k" = 0 ] && log "✓ provjera svježine: izlaz 0" || ne "provjera svježine: izlaz $k"
+  fi
+  if [ -n "$BOOTCHECK" ]; then
+    bash -c "$BOOTCHECK" 2>&1 | grep -E 'SUD|VERDIKT|PASS|FAIL' | tail -3 | while IFS= read -r r; do log "  $r"; done
+    k="${PIPESTATUS[0]}"; [ "$k" = 0 ] && log "✓ bootcheck: izlaz 0" || ne "bootcheck: izlaz $k"
+  fi
+  POSLIJE="$(broj_zadataka "$DB")"
+  [ "$PRIJE" = "$POSLIJE" ] && log "✓ zadataka: prije $PRIJE, poslije $POSLIJE" || ne "zadataka: prije $PRIJE, poslije ${POSLIJE:-?}"
+  [ "$(git rev-parse HEAD)" = "$1" ] && log "✓ HEAD ${1:0:7}" || ne "HEAD $(git rev-parse --short HEAD) ≠ ${1:0:7}"
+  [ -z "$(git status --porcelain)" ] || ne "git status nije čist"
+}
+vrati() {   # vrati IZLAZ RAZLOG — ADR-0025 P1: checkout -f STARO, restart, ponovna N8 → izlaz 20 ili 21
+  local izvorni="$1" razlog="$2" pid_sad
+  if [ "$STARO_PUN" = bez-gita ] || [ "$STARO_PUN" = "$SHA" ] || [ -z "${B:-}" ]; then
+    log "vraćanje preskočeno: nema drugog commita na koji bi se vratilo (STARO $STARO)"; return 0; fi
+  U_VRACANJU=1
+  korak V1-vracanje "vraćanje na $STARO (pad $izvorni: $razlog)"
+  prebaci "$STARO_PUN" || { gotov 21 "checkout $STARO nije uspio"; vracanje_palo "checkout $STARO nije uspio"; }
+  [ "$(cksum < bun.lock 2>/dev/null)" = "$LOCK_PRIJE" ] \
+    || log "UPOZORENJE: bun.lock se razlikuje od onoga s kojim je node_modules instaliran — po potrebi: bun install --frozen-lockfile"
+  pid_sad="$(main_pid)"; pid_sad="${pid_sad:-0}"
+  podigni "$pid_sad" || { gotov 21 "usluga se nije podigla na $STARO"; vracanje_palo "usluga se nije podigla na $STARO (MainPID $pid_sad -> $NOVI_PID, HTTP $HTTP)"; }
+  gotov 0 "HEAD $(git rev-parse --short HEAD), MainPID $pid_sad -> $NOVI_PID"
+  korak V2-provjere "provjere nakon vraćanja na $STARO"
+  OK=1; ZASTO=""
+  provjere "$STARO_PUN"
+  if [ "$OK" = 1 ]; then
+    gotov 0 "sve provjere prošle na $STARO"; savjet_baze "$razlog"
+    rezultat vraceno 20 "${SHA:0:7} pao ($izvorni: $razlog) -> vraćeno na $STARO, MainPID $NOVI_PID"
+    log "log: $LOG_DIR · kopija: $B"; echo "CVOR VRACENO"; exit 20
+  fi
+  gotov 21 "$ZASTO"; vracanje_palo "$razlog; nakon vraćanja: $ZASTO"
+}
+vracanje_palo() {
+  savjet_baze "$*"; rezultat vracanje-palo 21 "$*"
+  log "log: $LOG_DIR · kopija: $B"; echo "CVOR VRACANJE PALO"; exit 21
+}
+savjet_baze() {   # baza se ne vraća sama (izgubili bi se upisi) — samo gotova naredba kad pad govori o bazi
+  case "$*" in *baz*|*zadataka*) ;; *) return 0 ;; esac
+  local st sp
+  if [ "$OS" = linux ]; then st="systemctl --user stop $USLUGA"; sp="systemctl --user start $USLUGA"
+  else st="sudo launchctl bootout system/$OZNAKA"; sp="sudo launchctl bootstrap system /Library/LaunchDaemons/$OZNAKA.plist"; fi
+  log "baza se ne vraća automatski — ako treba kopija: $st && cp $B/$(basename "$DB") $DB && $sp"
+}
 
 log "TaskManagerAI — nadogradnja $PAKET ($OS, usluga $USLUGA, vrata $VRATA)$([ "$SUHO" = 1 ] && echo '  [SUHO]')"
 
@@ -203,19 +303,7 @@ gotov 0 "$B"
 # ── N4 checkout ───────────────────────────────────────────────────────────────
 korak N4-checkout "checkout ${SHA:0:7} kao $U_GRANU i lokalno stanje"
 LOCK_PRIJE="$(cksum < bun.lock 2>/dev/null)"
-git ls-files -v | awk '/^S /{print $2}' | while IFS= read -r f; do git update-index --no-skip-worktree "$f"; done
-git checkout -q -f -B "$U_GRANU" "paket/$GRANA" || pad 14 "checkout nije uspio — vrati iz $B"
-# git-ignorirano lokalno stanje koje je checkout obrisao (bilo praćeno u staroj povijesti) — postojeće se ne prepisuje
-tar xzkf "$B/lokalno.tgz" 2>/dev/null
-if [ -f "$LOKALNO" ]; then
-  while IFS= read -r f; do
-    { [ -z "$f" ] || [ "${f:0:1}" = "#" ]; } && continue
-    tar xzf "$B/lokalno.tgz" "$f" 2>/dev/null && git update-index --skip-worktree "$f" && log "lokalno zadržano: $f"
-  done < "$LOKALNO"
-fi
-# ono što nije ignorirano, a nije u paketu = stari kod koji je paket izbacio (kopija je u $B)
-OSTACI="$(git clean -nd | wc -l | tr -d ' ')"; [ "$OSTACI" -gt 0 ] && { git clean -fdq; log "uklonjeno ostataka starog koda: $OSTACI (vidi $B/izvan_paketa.txt)"; }
-if [ -z "$(git status --porcelain)" ]; then log "git status: čist"; else log "git status NIJE čist:"; log "$(git status --short | head)"; fi
+prebaci "paket/$GRANA" || pad 14 "checkout nije uspio — vrati iz $B"
 gotov 0 "HEAD $(git rev-parse --short HEAD)"
 
 # ── N5 ovisnosti ──────────────────────────────────────────────────────────────
@@ -242,50 +330,15 @@ else gotov 0 "paket nema brane radnog stabla"; fi
 
 # ── N7 restart ────────────────────────────────────────────────────────────────
 korak N7-restart "restart usluge $USLUGA"
-T_RESTART="$(date +%s)"
-restart_usluge 2>&1 | while IFS= read -r r; do log "$r"; done
-if [ "$STARI_PID" != 0 ] && kill -0 "$STARI_PID" 2>/dev/null && ps -o args= -p "$STARI_PID" 2>/dev/null | grep -q TaskWebUI; then
-  sleep 3
-  kill -0 "$STARI_PID" 2>/dev/null && { log "stari PID $STARI_PID preživio restart -> kill -9"; kill -9 "$STARI_PID"; }
-fi
-NOVI_PID=0; HTTP=000
-for i in $(seq 1 45); do
-  NOVI_PID="$(main_pid)"; HTTP="$(http_kod)"
-  [ "$NOVI_PID" != 0 ] && [ "$NOVI_PID" != "$STARI_PID" ] && [ "$HTTP" = 200 ] && break
-  sleep 2
-done
-log "MainPID: $STARI_PID -> $NOVI_PID  start $(ps -o lstart= -p "$NOVI_PID" 2>/dev/null)  HTTP $HTTP"
-{ [ "$NOVI_PID" != 0 ] && [ "$NOVI_PID" != "$STARI_PID" ]; } || pad 17 "usluga se nije podigla s novim procesom (MainPID $STARI_PID -> $NOVI_PID, HTTP $HTTP) — vrati: git checkout -f $STARO, pa restart"
+podigni "$STARI_PID" || pad 17 "usluga se nije podigla s novim procesom (MainPID $STARI_PID -> $NOVI_PID, HTTP $HTTP) — vrati: git checkout -f $STARO, pa restart"
 gotov 0 "MainPID $STARI_PID -> $NOVI_PID"
 
 # ── N8 provjere ───────────────────────────────────────────────────────────────
 korak N8-provjere "provjere nakon podizanja"
 OK=1; ZASTO=""
-ne() { OK=0; ZASTO="${ZASTO:+$ZASTO; }$*"; log "✗ $*"; }
-[ "$HTTP" = 200 ] && log "✓ HTTP $HTTP (127.0.0.1:$VRATA/health)" || ne "HTTP $HTTP na 127.0.0.1:$VRATA/health"
-DB_NOVA="$(pravi_put "$(baza_procesa "$NOVI_PID")" || true)"
-[ "$DB_NOVA" = "$DB" ] && log "✓ novi proces koristi istu bazu ($DB)" || ne "novi proces koristi $DB_NOVA, a stari je koristio $DB"
-OTVORENE="$(otvorene_baze "$NOVI_PID" | while IFS= read -r f; do pravi_put "$f"; done | tr '\n' ' ')"
-log "otvorene baze: ${OTVORENE:-—}"
-case " $OTVORENE " in *" $DB "*) log "✓ proces drži $DB" ;; *) ne "proces ne drži $DB" ;; esac
-STAROST="$(starost_s "$NOVI_PID")"
-if [ -n "$STAROST" ] && [ "$STAROST" -le $(( $(date +%s) - T_RESTART + 2 )) ]; then log "✓ svjež: proces star ${STAROST} s, pokrenut nakon checkouta"
-else ne "proces $NOVI_PID star ${STAROST:-?} s — stariji od restarta"; fi
-if [ -n "$SVJEZINA" ]; then
-  n="${SVJEZINA//\{PID\}/$NOVI_PID}"; n="${n//\{PAKET\}/$PAKET}"
-  bash -c "$n" 2>&1 | tail -3 | while IFS= read -r r; do log "  $r"; done
-  k="${PIPESTATUS[0]}"; [ "$k" = 0 ] && log "✓ provjera svježine: izlaz 0" || ne "provjera svježine: izlaz $k"
-fi
-if [ -n "$BOOTCHECK" ]; then
-  bash -c "$BOOTCHECK" 2>&1 | grep -E 'SUD|VERDIKT|PASS|FAIL' | tail -3 | while IFS= read -r r; do log "  $r"; done
-  k="${PIPESTATUS[0]}"; [ "$k" = 0 ] && log "✓ bootcheck: izlaz 0" || ne "bootcheck: izlaz $k"
-fi
-POSLIJE="$(broj_zadataka "$DB")"
-[ "$PRIJE" = "$POSLIJE" ] && log "✓ zadataka: prije $PRIJE, poslije $POSLIJE" || ne "zadataka: prije $PRIJE, poslije ${POSLIJE:-?}"
-[ "$(git rev-parse HEAD)" = "$SHA" ] && log "✓ HEAD ${SHA:0:7}" || ne "HEAD $(git rev-parse --short HEAD) ≠ ${SHA:0:7}"
-[ -z "$(git status --porcelain)" ] || ne "git status nije čist"
+provjere "$SHA"
 if [ "$OK" = 1 ]; then gotov 0 "sve provjere prošle"; rezultat uspjeh 0 "$STARO -> ${SHA:0:7}, MainPID $STARI_PID -> $NOVI_PID, zadataka $PRIJE = $POSLIJE"
   log "log: $LOG_DIR"; echo "CVOR OK"; exit 0; fi
-gotov 1 "$ZASTO"; rezultat pad 1 "$ZASTO"
+gotov 1 "$ZASTO"; [ "$VRATI" = 1 ] && vrati 1 "$ZASTO"; rezultat pad 1 "$ZASTO"
 log "log: $LOG_DIR · kopija: $B (vrati: git -C $PAKET checkout -f $STARO, baza iz $B)"
 echo "CVOR PAD"; exit 1
