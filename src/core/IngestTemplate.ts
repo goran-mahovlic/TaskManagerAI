@@ -177,7 +177,8 @@ function blokGita(ulaz: OpisUlaz): string {
     gitBranchCommands(taskId).split('\n').map(r => '  ' + r.trim()).join('\n'),
     '',
     'Zadatak BEZ IJEDNOG COMMITA ne prolazi u completed (vratar GitCommitGate).',
-    `Jedini izlaz: oznaka „${TEXT_ONLY_TAG}" na zadatku, dodijeljena u koraku 4.`,
+    'Isporuka DATOTEKA (pdf, mp3, xlsx…) bez koda: redak `ISPORUKA: /apsolutni/put` u rezultatu — NE `git init`.',
+    `Inače jedini izlaz: oznaka „${TEXT_ONLY_TAG}" na zadatku, dodijeljena u koraku 4.`,
   ].join('\n')
 }
 

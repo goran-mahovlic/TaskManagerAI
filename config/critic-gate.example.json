@@ -37,5 +37,9 @@
   "_zasto_lazni_pad": "TASK-5670/TASK-5674: padovi koji NISU dokaz kvara zadatka ne obaraju zadatak. lazniPadMode 'on': K1 istek roka auto test/parse → jedan ponovni pokušaj s timeoutRetryMs, a ako i on istekne → NEPROVJERENO (unverifiable, nikad pass); K2 worktree bez node_modules → za vrijeme suda posudi se node_modules matičnog stabla (poveznica, makne se nakon suda), a bez njega 'Could not resolve: <paket>' bez ikakvog node_modules = OKOLINA; K3 ENOSPC/EDQUOT uz stvarno pun disk = OKOLINA; K4 isti potpis na drugom zadatku unutar visestrukiProzorH, a ovaj spawn nije dirao test ni modul koji test uvozi → zatečen + JEDAN zadatak popravka ($TM_HOME/data/kriticar_popravak_testa.json, 7 dana; izvršitelj/projekt iz TM_KRITICAR_POPRAVAK_IZVRSITELJ/_PROJEKT); K5 docs/architecture/** = snimka koda. TASK-5674: propisani bun test s 0 izvedenih testova ('filters did not match any test files', 'Ran 0 tests') čiji put ne postoji u stablu provjere = NEPROVJERENO, nikad CRITIC_FAILED (vrijedi i uz 'off'). Pad u datoteci koju je spawn dirao i dalje blokira. 'off' = ponašanje prije TASK-5670.",
   "lazniPadMode": "on",
   "timeoutRetryMs": 60000,
-  "visestrukiProzorH": 24
+  "visestrukiProzorH": 24,
+  "_zasto_isporuka": "TASK-5366 (nalaz TASK-5360): na čvoru 25 od 26 presuda bilo je UNVERIFIABLE s checks=0 jer su isporuke PDF/mp3/xlsx u radnoj mapi zadatka i u privitcima. isporukaMode on|shadow|off: provjera postoji/nije prazna/potpis + pdftotext (pdf) i ffprobe (audio/video) ako su instalirani. Mapa <isporukaTmpBaza>/<TASK-id>/ pretražuje se uvijek; put iz izvještaja samo unutar isporukaKorijeni. Prazno = raspored paketa: isporukaTmpBaza = TM_TMP_ROOT (inače $TM_HOME/tmp), isporukaKorijeni = [tmp korijen, $TM_HOME/privitci].",
+  "isporukaMode": "on",
+  "isporukaKorijeni": [],
+  "isporukaTmpBaza": ""
 }

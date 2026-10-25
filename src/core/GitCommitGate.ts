@@ -28,6 +28,10 @@
 
 import { CHAIN_TAG, TEXT_ONLY_TAG, branchName, gitCommitCommand, isTextOnly } from './WorkflowTemplate'
 import { konfigPutanja } from './paths'
+import { izvuciOznakeIsporuke, jeIsporuka, korijeniIsporuke, provjeriPotpis, unutarKorijena } from './Isporuka'
+import { loadCriticConfig } from './CriticGate'
+import { statSync } from 'fs'
+import { basename } from 'path'
 import { homedir } from 'os'
 
 // ─── Prepoznavanje commita u tekstu ──────────────────────────────────────────
@@ -81,7 +85,7 @@ export function inScope(tags: string[] | null | undefined, scopeTags: readonly s
 
 // ─── Sud ─────────────────────────────────────────────────────────────────────
 
-export type CommitCode = 'not_in_scope' | 'text_only' | 'has_commit' | 'no_commit'
+export type CommitCode = 'not_in_scope' | 'text_only' | 'has_commit' | 'has_deliverable' | 'no_commit'
 
 export interface CommitVerdict {
   /** Je li zadatak uopće u dosegu vratara. */
@@ -99,6 +103,37 @@ export interface CommitClosureInput {
   /** Commiti nađeni u repozitorijima (`findTaskCommits`) — dokaz koji piše git. */
   gitProof?: CommitRef[] | null
   scopeTags?: readonly string[]
+  /** Provjera jedne `ISPORUKA:` datoteke (ubrizgava se u testu; inače disk). */
+  provjeraIsporuke?: (path: string) => { ok: boolean; razlog: string }
+  /**
+   * Korijeni u kojima `ISPORUKA:` smije stajati — isti kao kod kritičara (`isporukaKorijeni`,
+   * prazno = raspored paketa). Zadano iz `critic-gate.json`; test ih ubrizgava.
+   */
+  isporukaKorijeni?: readonly string[]
+}
+
+/**
+ * ISPORUKA DATOTEKE umjesto commita (TASK-5366, nalaz TASK-5360). Zadatak čiji je rad PDF,
+ * mp3 ili xlsx nema što commitati — a vratar ga je zatvarao kao `no_commit`, pa je agent
+ * radio `git init` u radnoj mapi samo da ga prođe. Umjetni repozitorij nije trag nego šum.
+ * Durabilan trag takvog rada je SAMA DATOTEKA: `ISPORUKA: <put>` u izvještaju, a vratar
+ * provjerava da je UNUTAR dopuštenih korijena (izvještaj je kandidat, ne dokaz — bez toga bi
+ * svaki postojeći PDF na stroju zatvorio zadatak), da postoji, nije prazna, ima ekstenziju
+ * isporuke i potpis koji joj odgovara. Razlog nosi samo ime datoteke, ne put.
+ */
+export function provjeriIsporukuNaDisku(path: string, korijeni?: readonly string[]): { ok: boolean; razlog: string } {
+  const ime = basename(path)
+  if (!jeIsporuka(path)) return { ok: false, razlog: `${ime} nije isporuka datoteke (kod se commita)` }
+  const k = korijeni ?? korijeniIsporuke(loadCriticConfig()).korijeni
+  if (!unutarKorijena(path, k)) return { ok: false, razlog: `${ime} je izvan dopuštenih korijena isporuke` }
+  let size = 0
+  try {
+    const st = statSync(path)
+    if (!st.isFile()) return { ok: false, razlog: `${ime} nije obična datoteka` }
+    size = st.size
+  } catch { return { ok: false, razlog: `${ime} ne postoji` } }
+  if (size === 0) return { ok: false, razlog: `${ime} je prazna` }
+  return provjeriPotpis(path)
 }
 
 export function evaluateCommitClosure(input: CommitClosureInput): CommitVerdict {
@@ -117,9 +152,20 @@ export function evaluateCommitClosure(input: CommitClosureInput): CommitVerdict 
       reason: `commit dokazan (${izvori}): ${refs.slice(0, 5).map(r => r.sha.slice(0, 8)).join(', ')}`,
     }
   }
+  const oznake = izvuciOznakeIsporuke(input.resultSummary)
+  const provjera = input.provjeraIsporuke ?? ((p: string) => provjeriIsporukuNaDisku(p, input.isporukaKorijeni))
+  const sudovi = oznake.map(p => ({ p, ...provjera(p) }))
+  const dobre = sudovi.filter(x => x.ok)
+  if (dobre.length > 0) {
+    return {
+      inScope: true, accept: true, code: 'has_deliverable', refs: [],
+      reason: `isporuka datoteke dokazana na disku: ${dobre.slice(0, 5).map(x => x.p.split('/').pop()).join(', ')}`,
+    }
+  }
+  const zasto = sudovi.length ? ` Oznaka ISPORUKA nije prihvaćena: ${sudovi.slice(0, 3).map(x => x.razlog).join('; ')}.` : ''
   return {
     inScope: true, accept: false, code: 'no_commit', refs: [],
-    reason: 'zadatak lanca nema nijedan commit — rad koji nije commitan nestaje s radnim stablom (pravilo 15)',
+    reason: `zadatak lanca nema nijedan commit ni provjerljivu isporuku — rad koji nije commitan nestaje s radnim stablom (pravilo 15).${zasto}`,
   }
 }
 
@@ -131,6 +177,8 @@ export function formatCommitHint(taskId?: string | null): string {
     `  commit: ${gitCommitCommand(id, 6).replace(/\n\s*/g, ' ')}\n` +
     `  repozitorij: repozitorij projekta u ~/app/<repo>; dokument ili analiza bez svog repozitorija → ${loadGitCommitGateConfig().repoDokumenata}\n` +
     `Zatim u result_summary zalijepi izlaz \`git log --oneline -1\` (SHA + ${id}).\n` +
+    'Ako je isporuka DATOTEKA (pdf, mp3, xlsx…), ne radi `git init` — u result_summary napiši redak\n' +
+    '  ISPORUKA: /apsolutni/put/do/datoteke.pdf\n' +
     `Ako zadatak po prirodi ne dira kod, dodaj oznaku „${TEXT_ONLY_TAG}" (korak 4) i zatvori ga ponovno.`
 }
 

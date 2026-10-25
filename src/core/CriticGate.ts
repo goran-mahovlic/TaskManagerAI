@@ -41,6 +41,7 @@ import { konfigPutanja, stanjePutanja, PAKET_DIR } from './paths'
 import { tmpKorijen, tmpMapaKriticara, tmpOkolina, pocistiTmp, tmpUTmpu, korijenIzMapeKriticara } from './TmpOkolina'
 // W3/TASK-4615: unakrsna provjera tvrdnji gleda POLJE `datoteke` kad ga ima (v. crossCheckClaims).
 import { ocijeniIzlazKoraka } from './StepSchema'
+import { DEFAULT_ISPORUKA_EKSTENZIJE, nadjiIsporuke, provjeriIsporuku } from './Isporuka'
 import {
   citajAtribuciju, nadjiTranskripte, razlogIzvanOpsega, jeZateceniPad, citajSveZapise, relativnoNaHome, pripadaSpawnu,
   okolinaIzIzlaza, nulaIzvedenihTestova, NULA_TESTOVA, jeVisestrukiTudjiPad, diraoTest, normalizirajPotpis, diskNizak,
@@ -185,6 +186,27 @@ export interface CriticConfig {
   timeoutRetryMs: number
   /** Prozor u kojem isti tuđi potpis na drugom zadatku dokazuje zatečenost (K4). */
   visestrukiProzorH: number
+  /**
+   * ISPORUKA DATOTEKE (TASK-5366, nalaz TASK-5360): PDF, audio, xlsx… se provjeravaju
+   * (postoji, nije prazna, potpis, pdftotext/ffprobe). Izmjereno na čvoru od
+   * 2026-10-07T10:00Z: 25 od 26 presuda UNVERIFIABLE s `checks=0` jer kritičar za takvu
+   * isporuku nije planirao ništa. `on` = pad isporuke je pad; `shadow` = bilježi se, ne
+   * blokira; `off` = staro. Provjera je deterministična (bez modela), pa kreće u `on`.
+   */
+  isporukaMode: 'off' | 'shadow' | 'on'
+  /** Ekstenzije koje se provjeravaju kao isporuka datoteke. */
+  isporukaEkstenzije: string[]
+  /**
+   * Korijeni izvan nadziranog stabla u kojima kritičar SMIJE provjeriti isporuku spomenutu u
+   * izvještaju. Izvještaj je samo kandidat: put izvan ovih korijena se ne gleda.
+   * Prazno = raspored paketa: tmp korijen (`TM_TMP_ROOT`) i `$TM_HOME/privitci`.
+   */
+  isporukaKorijeni: string[]
+  /**
+   * Baza radnih mapa zadataka (`<baza>/<TASK-id>/`) — pretražuje se uvijek.
+   * Prazno = tmp korijen paketa (`TM_TMP_ROOT`, inače `$TM_HOME/tmp`).
+   */
+  isporukaTmpBaza: string
 }
 
 export const DEFAULT_CRITIC_CONFIG: CriticConfig = {
@@ -226,6 +248,11 @@ export const DEFAULT_CRITIC_CONFIG: CriticConfig = {
   lazniPadMode: 'on',
   timeoutRetryMs: 60_000,
   visestrukiProzorH: 24,
+  isporukaMode: 'on',
+  isporukaEkstenzije: [...DEFAULT_ISPORUKA_EKSTENZIJE],
+  // Prazno = raspored paketa u trenutku suda (Isporuka.korijeniIsporuke), ne mape jednog stroja.
+  isporukaKorijeni: [],
+  isporukaTmpBaza: '',
 }
 
 /** Dopuštene vrijednosti `docMode` — sve ostalo je tipfeler, a tipfeler ne smije ugasiti vrata. */
@@ -271,6 +298,8 @@ export function loadCriticConfig(path = CRITIC_CONFIG_PATH, force = false): Crit
   // Opseg (TASK-5235): tipfeler pada na `shadow` — ni tiho gašenje sjene ni tiho uključivanje.
   if (!(DOC_MODES as readonly string[]).includes(cfg.opsegMode)) cfg.opsegMode = DEFAULT_CRITIC_CONFIG.opsegMode
   if (cfg.lazniPadMode !== 'off' && cfg.lazniPadMode !== 'on') cfg.lazniPadMode = DEFAULT_CRITIC_CONFIG.lazniPadMode
+  // Isporuka (TASK-5366): tipfeler pada na zadano — tiho gašenje bi vratilo `checks=0`.
+  if (!(DOC_MODES as readonly string[]).includes(cfg.isporukaMode)) cfg.isporukaMode = DEFAULT_CRITIC_CONFIG.isporukaMode
   _cfgCache = cfg
   _cfgLoadedAt = now
   _cfgFrom = path
@@ -405,7 +434,7 @@ export function scanChangedFiles(
  * `task` = provjera koju je propisao SAM ZADATAK (`[PROVJERA] cmd:`, TASK-3460).
  * Ostale tri kritičar izvodi iz vrste datoteke.
  */
-export type CheckKind = 'parse' | 'json' | 'test' | 'task' | 'doc' | 'doc2'
+export type CheckKind = 'parse' | 'json' | 'test' | 'task' | 'doc' | 'doc2' | 'isporuka'
 
 /**
  * Parametri doc-provjere (`kind:'doc'`). Putuju UZ plan, a ne kroz konfiguraciju, da bi
@@ -1214,6 +1243,10 @@ export function planChecks(
       })
     } else if (ext === '.json') {
       checks.push({ kind: 'json', target: f.path, cmd: ['__json__', f.path], cwd: dirname(f.path) })
+    } else if (cfg.isporukaMode !== 'off' && (cfg.isporukaEkstenzije || []).includes(ext.toLowerCase())) {
+      // Isporuka datoteke (TASK-5366). Pseudo-naredba: u procesu se gleda potpis, a
+      // `pdftotext`/`ffprobe` se pozivaju zatvorenim rječnikom, put je argument, bez ljuske.
+      checks.push({ kind: 'isporuka', target: f.path, cmd: ['__isporuka__', f.path], cwd: dirname(f.path) })
     } else if (cfg.docMode !== 'off' && cfg.docExtensions.includes(ext)) {
       // Dokument (TASK-4833/4834). Pseudo-naredba kao `__json__`: izvodi se U PROCESU,
       // bez spawna. Checkpointi i bilješke su izuzeti (`docIgnore`), a `[PROVJERA] doc:`
@@ -1261,6 +1294,7 @@ export const realRunner: CheckRunner = (check, timeoutMs) => {
     // što `judge` čita kao NEPROVJERENO (§7.4). Daemon ionako ide asinkronim putem.
     return { exitCode: null, stdout: '', stderr: 'L2 (__doc2__) traži asinkroni put — realRunnerAsync', timedOut: false }
   }
+  if (check.cmd[0] === '__isporuka__') return provjeriIsporuku(check.target, { timeoutMs })
   if (check.cmd[0] === '__json__') {
     try {
       JSON.parse(readFileSync(check.target, 'utf-8'))
@@ -1343,7 +1377,7 @@ export type AsyncCheckRunner = (check: PlannedCheck, timeoutMs: number) => Promi
 
 export const realRunnerAsync: AsyncCheckRunner = async (check, timeoutMs) => {
   // Pseudo-naredbe nemaju proces koji bi blokirao petlju — idu istim putem kao sinkrono.
-  if (check.cmd[0] === '__json__' || check.cmd[0] === '__doc__') return realRunner(check, timeoutMs)
+  if (check.cmd[0] === '__json__' || check.cmd[0] === '__doc__' || check.cmd[0] === '__isporuka__') return realRunner(check, timeoutMs)
   if (check.cmd[0] === '__doc2__') {
     const cfg = loadCriticConfig()
     return runDoc2Check(check.target, {
@@ -1648,7 +1682,8 @@ export function judge(
   // riječ u konfiguraciji, bez restarta (keš 30 s).
   const docShadow = cfg.docMode === 'shadow'
   const doc2Shadow = cfg.doc2Mode === 'shadow'
-  const docSjena = (c: CheckResult) => (docShadow && c.kind === 'doc') || (doc2Shadow && c.kind === 'doc2')
+  const isporukaShadow = cfg.isporukaMode === 'shadow'
+  const docSjena = (c: CheckResult) => (docShadow && c.kind === 'doc') || (doc2Shadow && c.kind === 'doc2') || (isporukaShadow && c.kind === 'isporuka')
   const failed = checks.filter((c) => !c.ok && !c.skipped && !notRun(c) && !docSjena(c) && !c.zatecen)
   const zateceni = checks.filter((c) => !c.ok && c.zatecen)
   const skipped = checks.filter((c) => c.skipped)
@@ -1659,6 +1694,12 @@ export function judge(
   const docFailed = docChecks.filter((c) => !c.ok)
   if (docShadow && docFailed.length) {
     notes.push(`doc-provjera u sjeni: ${docFailed.length} od ${docChecks.length} dokumenata palo, NE blokira (docMode=shadow) — ${docFailed.slice(0, 3).map((c) => `${basename(c.target)}: ${c.errorLine}`).join(' | ')}`)
+  }
+
+  const isporuke = checks.filter((c) => c.kind === 'isporuka' && !c.skipped)
+  const isporukePale = isporuke.filter((c) => !c.ok)
+  if (isporukaShadow && isporukePale.length) {
+    notes.push(`isporuka-provjera u sjeni: ${isporukePale.length} od ${isporuke.length} palo, NE blokira (isporukaMode=shadow) — ${isporukePale.slice(0, 3).map((c) => c.errorLine).join(' | ')}`)
   }
 
   // L2 (TASK-4839). Bilježi se i u sjeni i uživo; `null` je NEPROVJERENO i već je gore
@@ -1746,11 +1787,14 @@ export function judge(
   const docRep = razina
     ? ` Dokumenti su provjereni do razine ${razina} (${OPIS_RAZINE[razina]})${razina === 'L2' ? '' : ' — SADRŽAJ NIJE provjeren'}: ${docChecked.map((p) => basename(p)).join(', ')}.`
     : ''
+  const isporukaRep = isporuke.length
+    ? ` Isporuke provjerene (postoji, potpis, pdftotext/ffprobe gdje ih ima): ${isporuke.map((c) => basename(c.target)).join(', ')}.`
+    : ''
   return {
     ...base,
     status: 'pass',
     blocking: false,
-    reason: `Sve provjere prošle (${checks.length}, ${ms} ms) — pokrenuo ih je kritičar, ne izvođač.${docRep}`
+    reason: `Sve provjere prošle (${checks.length}, ${ms} ms) — pokrenuo ih je kritičar, ne izvođač.${docRep}${isporukaRep}`
       + (zateceni.length ? ` Zatečeni padovi (${zateceni.length}) postojali su i prije starta — nisu kvar ovog zadatka: ${zateceni.slice(0, 3).map((c) => basename(c.target)).join(', ')}.` : ''),
   }
 }
@@ -1798,8 +1842,8 @@ export function explainUnverified(
         } catch { /* ispitivanje putanje nikad ne ruši dojavu */ }
       }
     } else {
-      const trazim = [...cfg.parseExtensions, ...cfg.pythonExtensions, '.json', ...(cfg.docMode === 'off' ? [] : cfg.docExtensions)]
-      out.push(`${scan.changedFiles} izmijenjenih datoteka, ali nijedna nije kod ni test ni dokument (tražim ${trazim.join(' ')}) — nema što prevesti, pokrenuti ni pročitati`)
+      const trazim = [...cfg.parseExtensions, ...cfg.pythonExtensions, '.json', ...(cfg.docMode === 'off' ? [] : cfg.docExtensions), ...(cfg.isporukaMode === 'off' ? [] : cfg.isporukaEkstenzije)]
+      out.push(`${scan.changedFiles} izmijenjenih datoteka, ali nijedna nije kod ni test ni dokument ni isporuka (tražim ${trazim.join(' ')}) — nema što prevesti, pokrenuti ni pročitati`)
     }
   }
 
@@ -2314,6 +2358,23 @@ function prepareScan(input: CritiqueInput, cfg: CriticConfig): ScanPrep {
     }
     plan = planChecks(scan.files, cfg, existsSync, declaredResolved, docCtx)
 
+    // Isporuke izvan nadziranog stabla (TASK-5366): mapa zadatka u tmp korijenu i putovi iz
+    // izvještaja unutar dopuštenih korijena. Uvijek su u opsegu — nađene su po zadatku ili
+    // po izričitom spomenu, a mtime ≥ start spawna dokazuje da ih je pisao ovaj spawn.
+    let planIsporuka: PlannedCheck[] = []
+    if (cfg.isporukaMode !== 'off') {
+      const vec = new Set(scan.files.map((f) => f.path))
+      const nadjene = nadjiIsporuke(
+        { taskId: input.taskId, sinceMs: input.sinceMs, resultText: input.resultText },
+        cfg,
+      ).filter((f) => !vec.has(f.path))
+      planIsporuka = planChecks(nadjene, cfg, existsSync, [], {})
+      if (planIsporuka.length) {
+        plan = [...plan, ...planIsporuka]
+        notes.push(`isporuke izvan nadziranog stabla (${planIsporuka.length}): ${nadjene.slice(0, 5).map((f) => f.path).join(', ')}`)
+      }
+    }
+
     // TASK-5235: opseg. Propisane provjere su uvijek u opsegu (planChecks ih stavlja prve,
     // neovisno o datotekama); izbacuju se samo datoteke koje ovaj spawn nije dirao i snimke.
     if (cfg.opsegMode !== 'off') {
@@ -2326,7 +2387,7 @@ function prepareScan(input: CritiqueInput, cfg: CriticConfig): ScanPrep {
         if (razlog) izbaceno.push({ path: f.path, razlog })
         return !razlog
       })
-      const planNovi = planChecks(uOpsegu, cfg, existsSync, declaredResolved, docCtx)
+      const planNovi = [...planChecks(uOpsegu, cfg, existsSync, declaredResolved, docCtx), ...planIsporuka]
       opseg = {
         nacin: cfg.opsegMode,
         atribucija: atrib ? `transkript(${atrib.izvori.length})` : 'nedostupna',
