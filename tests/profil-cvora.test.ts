@@ -825,6 +825,18 @@ describe('J18 — znanje čvora: mogućnosti, korpus u banci, izolacija memorije
     expect(lin.datoteke.map(d => d[0])).toEqual([`/home/r/.config/systemd/user/${unit}.service`, `/home/r/.config/systemd/user/${unit}.timer`])
     expect(lin.naredbe.map(n => n.argv.join(' '))).toEqual(['systemctl --user daemon-reload', `systemctl --user enable --now ${unit}.timer`])
   })
+
+  test('izlaz 3 (vrata kvote — odgoda) nije kvar jedinice: SuccessExitStatus=3', () => {
+    const p = ucitajProfil(PROFIL) as any
+    expect(jediniceZnanja(p.moduli.znanje, '/paket', '/bun').service).toContain('SuccessExitStatus=3')
+  })
+
+  test('timer aktivan, ali jedinica servisa nije po predlošku → RAZLIKA (zastarjela jedinica se prepiše)', async () => {
+    const z: any = SVJEZE(); z.timer = { datoteka: true, aktivan: 'active', service: '[Service]\nType=oneshot\n' }
+    const t = (await pokreni(z)).st('znanje').find((x: any) => x.kljuc === 'timer')
+    expect(t.vrsta).toBe('RAZLIKA')
+    expect(t.cvor).toContain('predlo')
+  })
 })
 
 describe('J16 — modul eposta (TASK-5358): prekidač iz instance, kroz API ploče, idempotentno', () => {

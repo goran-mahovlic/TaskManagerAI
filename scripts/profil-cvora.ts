@@ -615,6 +615,8 @@ export function jediniceZnanja(m: { naredba: string[]; timer: { unit: string; mi
       okolina: { PATH: `${dirname(bun)}:/usr/local/bin:/usr/bin:/bin` }, intervalSek: m.timer.minuta * 60 }),
     service: ['[Unit]', 'Description=REGOČ znanje čvora — korpus i ploča/Telegram čvora u banku memorije (ADR-0006)', '',
       '[Service]', 'Type=oneshot', `WorkingDirectory=${paket}`, `ExecStart=${bun} ${join(paket, skripta)} ${arg.join(' ')}`,
+      // 3 = vrata kvote zatvorena: upis odgođen za sljedeći prolaz, nije kvar jedinice
+      'SuccessExitStatus=3',
       // korisnička okolina usluge nema ~/.bun/bin u PATH-u (alati paketa zovu bun/git)
       `Environment=PATH=${dirname(bun)}:/usr/local/bin:/usr/bin:/bin`, 'Nice=10', ''].join('\n'),
     timer: ['[Unit]', `Description=REGOČ znanje čvora svakih ${m.timer.minuta} min`, '', '[Timer]', 'OnBootSec=10min',
@@ -649,10 +651,13 @@ function usporediZnanje(k: Kontekst, dodaj: Dodaj): void {
       : { modul: 'znanje', kljuc: 'banka', vrsta: 'RAZLIKA', profil: `${banka}: ${zn.korpusPaketa} sustav/*, upis ≤ ${M.znanje.maxStarostSati} h`, cvor: razlog,
           primjena: { vrsta: 'naredba', argv: M.znanje.naredba } })
     const t = zn.timer
-    if (t.datoteka && t.aktivan === 'active') dodaj({ modul: 'znanje', kljuc: 'timer', vrsta: 'OK' })
+    const j = jediniceZnanja(M.znanje, k.stanje.paket, join(k.stanje.home, '.bun', 'bin', 'bun'))
+    // service === undefined: sakupljač ne čita jedinicu → usporedba s predloškom se preskače
+    const poPredlosku = t.service === undefined || t.service === j.service
+    if (t.datoteka && t.aktivan === 'active' && poPredlosku) dodaj({ modul: 'znanje', kljuc: 'timer', vrsta: 'OK' })
     else {
-      const j = jediniceZnanja(M.znanje, k.stanje.paket, join(k.stanje.home, '.bun', 'bin', 'bun'))
-      dodaj({ modul: 'znanje', kljuc: 'timer', vrsta: 'RAZLIKA', profil: `${M.znanje.timer.unit}.timer aktivan`, cvor: t.datoteka ? t.aktivan : '(nema jedinice)',
+      dodaj({ modul: 'znanje', kljuc: 'timer', vrsta: 'RAZLIKA', profil: `${M.znanje.timer.unit}.timer aktivan, jedinica po predlošku`,
+        cvor: !t.datoteka ? '(nema jedinice)' : t.aktivan !== 'active' ? t.aktivan : `${M.znanje.timer.unit}.service nije po predlošku`,
         primjena: { vrsta: 'timer', unit: M.znanje.timer.unit, service: j.service, timer: j.timer, plist: j.plist } })
     }
   }

@@ -66,7 +66,8 @@ export interface StanjeZnanja {
   mogucnosti: { postoji: boolean; starostSati: number | null; vrijednosti: Record<string, boolean> }
   upis: { postoji: boolean; banka: string; sustav: number; cvor: number; starostSati: number | null }
   korpusPaketa: number
-  timer: { datoteka: boolean; aktivan: string }
+  /** service: sadržaj `<unit>.service` (null = nema datoteke). */
+  timer: { datoteka: boolean; aktivan: string; service?: string | null }
   /** Banke koje čvor vidi kroz memorija.url (null = memorija ne odgovara). */
   banke: string[] | null
   /** Dokumenti u banci čiji id počinje zabranjenim prefiksom (null = nečitljivo). */
@@ -440,9 +441,13 @@ export async function prikupiStanje(spec: SpecStanja, home = process.env.HOME ||
     }
     let korpusPaketa = 0
     try { korpusPaketa = readdirSync(join(paket, z.korpus || 'znanje/sustav')).filter(f => f.endsWith('.md')).length } catch { /* nema */ }
-    const timer = { datoteka: false, aktivan: 'nepoznato' }
+    const timer: StanjeZnanja['timer'] = { datoteka: false, aktivan: 'nepoznato' }
     if (z.timer) {
       timer.datoteka = existsSync(datotekaTimera(z.timer, home))
+      // jedinicu uspoređujemo s predloškom samo pod systemd-om (SuccessExitStatus); launchd je ne čita
+      if (process.platform !== 'darwin') {
+        try { timer.service = readFileSync(join(home, '.config', 'systemd', 'user', `${z.timer}.service`), 'utf-8') } catch { timer.service = null }
+      }
       timer.aktivan = stanjeUsluge(`${z.timer}.timer`)
     }
     let banke: string[] | null = null
