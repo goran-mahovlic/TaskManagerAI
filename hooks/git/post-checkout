@@ -1,0 +1,45 @@
+#!/bin/sh
+# TASK-5339 — git hook `post-checkout` za radno stablo IZ KOJEG VOZI PLOČA.
+#
+# Zašto: 07.10.2026. na čvoru agent je u glavnom stablu paketa napravio
+# `git checkout zadatak/TASK-194` i ostavio ga. Grana je nosila samo data/ izlaze, pa je
+# restart ploče učitao STARIJI src/ (bez TASK-5300/5305) i bot-potez je pao.
+#
+# Što radi: kad se u GLAVNOM stablu prebaci na granu koja nije dozvoljena
+# (`git config tm.granaPloce`, zadano main), odmah se vrati na dozvoljenu (neprebačene
+# lokalne izmjene idu s njom, kao kod svakog checkouta) i izađe s 1 — git tada vrati 1
+# kao izlaz checkouta/switcha, pa agent vidi pad i poruku. Ne dira:
+#   - zasebne worktreeje (`git worktree add`) — ondje agent smije na koju granu hoće
+#   - odvojeni HEAD (rebase/bisect ga trebaju); njega hvata brana prije restarta
+#   - checkout pojedinih datoteka (treći argument 0)
+# Zašto ne `reference-transaction`: on se okida tek NAKON što checkout prepiše datoteke,
+# pa bi odbijanje ostavilo HEAD na main, a stablo s datotekama grane (izmjereno na čvoru).
+# Izlaz za nuždu: TM_DOPUSTI_GRANU=1 git checkout …
+# Ugradnja: bun scripts/brana-radnog-stabla.ts --ugradi
+[ "${3:-0}" = 1 ] || exit 0
+[ "${TM_DOPUSTI_GRANU:-}" = 1 ] && exit 0
+
+GD=$(git rev-parse --absolute-git-dir 2>/dev/null) || exit 0
+CD=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+# linked worktree ima vlastiti git-dir (…/.git/worktrees/<ime>) — ondje je grana slobodna
+[ "$GD" = "$CD" ] || exit 0
+
+DOZVOLJENA=$(git config --get tm.granaPloce 2>/dev/null || echo main)
+GRANA=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || exit 0
+[ "$GRANA" = "$DOZVOLJENA" ] && exit 0
+
+VRH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+if git checkout -q "$DOZVOLJENA" 2>/dev/null; then
+  STANJE="vraćeno na '$DOZVOLJENA'"
+else
+  STANJE="POVRATAK NA '$DOZVOLJENA' NIJE USPIO (lokalne izmjene?) — stablo je na '$GRANA', vrati ga ručno: git checkout $DOZVOLJENA"
+fi
+cat >&2 <<PORUKA
+✋ ODBIJENO (TASK-5339): $VRH je stablo ploče — grana mora ostati '$DOZVOLJENA'; $STANJE.
+   Restart ploče učitava kod iz ovog stabla; grana '$GRANA' ovdje vraća stariji src/.
+   Za rad na grani otvori zaseban worktree:
+     git worktree add "$VRH-$(basename "$GRANA")" $GRANA
+   Spajanje ide OVDJE, bez promjene grane: git merge $GRANA
+   Nužda: TM_DOPUSTI_GRANU=1 git checkout …
+PORUKA
+exit 1

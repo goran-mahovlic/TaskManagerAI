@@ -358,6 +358,7 @@ const messageQueue = getMessageQueue()
 import { odgovor404Rute, hintPrijelaza, tekstBiljeske, naslovDorade, opisDorade, oznakeDorade } from './core/TaskDorada'
 import { Database } from 'bun:sqlite'
 import { adreseVezanja, zadanaAdresa } from './core/vezanje'
+import { provjeriRadnoStablo, sazetakPresude, type Presuda } from './core/BranaRadnogStabla'
 // TASK-5011: ista mapa u kojoj ga stvara MessageQueue (uz bazu iz core/paths.ts).
 const MESSAGES_DB_PATH = join(dirname(TM_DB), 'messages.db')
 let konzolaDb: Database | null = null
@@ -16084,11 +16085,29 @@ function handleDeleteTask(taskId: string): Response {
   })
 }
 
+/**
+ * TASK-5339: iz kojeg stabla je ova ploča učitala kod. Očitava se JEDNOM pri pokretanju —
+ * kod u procesu se ne mijenja dok proces živi, pa je to stanje istinito do restarta.
+ * NALAZ TASK-5337: čvor je restartom ploče na grani zadatak/TASK-194 tiho podigao stari src/.
+ */
+const radnoStabloPriPokretanju: Presuda | null = (() => {
+  try {
+    const p = provjeriRadnoStablo(resolve(import.meta.dir, '..'))
+    if (p.stanje.nijeGit) return p            // paket bez gita — nema se što javiti
+    ;(p.ok ? console.log : console.error)(`[STABLO] ${sazetakPresude(p)}`)
+    return p
+  } catch { return null }
+})()
+
 function handleHealthCheck(): Response {
+  const s = radnoStabloPriPokretanju
   return new Response(JSON.stringify({
     status: 'healthy',
     watcher: watcherReady,
     clients: wsClients.size,
+    radnoStablo: s && !s.stanje.nijeGit
+      ? { ok: s.ok, grana: s.stanje.grana, head: s.stanje.head ?? null, nalazi: s.nalazi.map(n => n.kod) }
+      : null,
     timestamp: new Date().toISOString()
   }), {
     headers: { 'Content-Type': 'application/json' }

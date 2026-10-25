@@ -91,11 +91,20 @@ export function branchName(taskId: string): string {
   return `zadatak/${String(taskId || '').trim().toUpperCase()}`
 }
 
-/** Naredbe koraka 5 — doslovno, da izvršitelj ne izmišlja svoju inačicu. */
+/**
+ * Naredbe koraka 5 — doslovno, da izvršitelj ne izmišlja svoju inačicu.
+ *
+ * TASK-5339: grana se otvara u ZASEBNOM worktreeju, ne `checkout -b` u glavnom stablu.
+ * Glavno stablo je na čvoru ono iz kojeg vozi ploča; 07.10.2026. je čvor ostao na
+ * zadatak/TASK-194 i restart ploče učitao je stari src/. Hook `post-checkout`
+ * (hooks/git/) takav checkout ionako vraća na main i ruši.
+ */
 export function gitBranchCommands(taskId: string): string {
+  const grana = branchName(taskId)
+  const id = String(taskId || '').trim().toUpperCase()
   return [
-    `git ${gitIdentityArgs()}\\`,
-    `    checkout -b ${branchName(taskId)}`,
+    `D="$(git rev-parse --show-toplevel)-${id}"`,
+    `git ${gitIdentityArgs()}worktree add -b ${grana} "$D" && cd "$D"`,
   ].join('\n')
 }
 
@@ -176,7 +185,7 @@ export const WORKFLOW_STEPS: readonly WorkflowStep[] = [
   },
   {
     n: 5, key: 'grana', title: 'Grana',
-    what: 'git checkout -b zadatak/TASK-####',
+    what: 'git worktree add -b zadatak/TASK-#### <stablo>-TASK-#### (zasebno stablo, glavno ostaje na main)',
     executor: 'izvršitelj', tool: 'git',
     artifact: 'grana zadatak/TASK-####',
     proof: 'grana postoji, radno stablo čisto',
@@ -197,7 +206,7 @@ export const WORKFLOW_STEPS: readonly WorkflowStep[] = [
   },
   {
     n: 8, key: 'spajanje', title: 'Spajanje',
-    what: 'merge u glavnu granu',
+    what: 'merge u glavnu granu — u glavnom stablu, bez promjene grane (git merge zadatak/TASK-####)',
     executor: 'REGOČ', tool: 'MergeGate',
     artifact: 'commit u glavnoj grani',
     proof: 'lanac provjera zelen nakon spajanja',

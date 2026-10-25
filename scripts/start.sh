@@ -58,6 +58,19 @@ nasa_ploca() {
   [ -n "$c" ] && [ "$(cd "$c" 2>/dev/null && pwd -P)" = "$KORIJEN" ]
 }
 
+# TASK-5339: ploča učitava kod IZ OVOG stabla — na grani zadatka (ili sa src/ iza paketa)
+# restart bi podigao stari kod (07.10.2026.). Brana prije gašenja stare ploče.
+if [ "$STANI" = "0" ] && [ "${TM_BEZ_BRANE_STABLA:-}" != "1" ] \
+   && [ "$(git -C "$KORIJEN" rev-parse --show-toplevel 2>/dev/null)" = "$KORIJEN" ] \
+   && [ "$(git -C "$KORIJEN" rev-parse --absolute-git-dir)" = "$(git -C "$KORIJEN" rev-parse --path-format=absolute --git-common-dir)" ]; then
+  # Preskače se: paket raspakiran bez gita (nema grane) i zasebni worktree (probna ploča
+  # zadatka na svojim vratima je po definiciji na grani zadatka).
+  if ! bun scripts/brana-radnog-stabla.ts "$KORIJEN"; then
+    echo "ploča NIJE restartana (stara radi dalje). Nužda: TM_BEZ_BRANE_STABLA=1 bash scripts/start.sh"
+    exit 3
+  fi
+fi
+
 STARI="$(pid_na_vratima)"
 if [ -n "$STARI" ]; then
   if ! nasa_ploca "$STARI"; then
