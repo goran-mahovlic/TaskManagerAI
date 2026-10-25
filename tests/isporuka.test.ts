@@ -300,3 +300,79 @@ describe('(e) zadani korijeni iz rasporeda paketa (ADR-0001 §8)', () => {
     }
   })
 })
+
+// TASK-5785 (sigurnosni pregled TASK-5777): korijeni isporuke su ZAJEDNIČKI, pa vratar koji
+// gleda samo „unutar korijena" pušta isporuku DRUGOG zadatka. Isporuka mora biti vezana uz
+// zadatak: u njegovoj mapi (`…/TASK-id/` ili `…/TASK-id_ime/`) ili, u zajedničkom dijelu
+// korijena, mijenjana nakon starta zadatka. Tuđa mapa zadatka ne vrijedi ni kad je svježa.
+describe('(f) isporuka vezana uz zadatak (TASK-5785)', () => {
+  const lanac = ['lanac']
+  const korijeni = () => [tmpBaza, privitci]
+  const sad = () => Date.now()
+
+  test('tuđa SVJEŽA isporuka u zajedničkom korijenu (mapa drugog zadatka) → no_commit', () => {
+    const since = sad() - 60_000
+    const p = upisi(join(tmpBaza, 'zadaci', 'TASK-9101_tudji', 'izvjestaj.pdf'), MINI_PDF)
+    const v = evaluateCommitClosure({ taskId: 'TASK-9100', tags: lanac, resultSummary: `ISPORUKA: ${p}`, isporukaKorijeni: korijeni(), sinceMs: since })
+    expect(v.accept).toBe(false)
+    expect(v.code).toBe('no_commit')
+    expect(v.reason).toContain('drugom zadatku')
+    expect(v.reason).not.toContain(tmpBaza)
+  })
+
+  test('stara datoteka u zajedničkom dijelu korijena (prije starta zadatka) → no_commit', () => {
+    const since = sad()
+    const p = upisi(join(privitci, '-5112345678', 'stari.pdf'), MINI_PDF, since - 3_600_000)
+    const v = evaluateCommitClosure({ taskId: 'TASK-9102', tags: lanac, resultSummary: `ISPORUKA: ${p}`, isporukaKorijeni: korijeni(), sinceMs: since })
+    expect(v.accept).toBe(false)
+    expect(v.code).toBe('no_commit')
+    expect(v.reason).toContain('starija od starta zadatka')
+  })
+
+  test('zajednički dio korijena bez poznatog starta zadatka → no_commit (nije vezana)', () => {
+    const p = upisi(join(privitci, '-5112345678', 'bez-starta.pdf'), MINI_PDF)
+    const v = evaluateCommitClosure({ taskId: 'TASK-9103', tags: lanac, resultSummary: `ISPORUKA: ${p}`, isporukaKorijeni: korijeni() })
+    expect(v.accept).toBe(false)
+    expect(v.reason).toContain('nije vezana uz zadatak')
+  })
+
+  test('svježa datoteka u zajedničkom dijelu korijena (mtime ≥ start) → has_deliverable', () => {
+    const since = sad() - 60_000
+    const p = upisi(join(privitci, '-5112345678', 'svjez.pdf'), MINI_PDF)
+    const v = evaluateCommitClosure({ taskId: 'TASK-9104', tags: lanac, resultSummary: `ISPORUKA: ${p}`, isporukaKorijeni: korijeni(), sinceMs: since })
+    expect(v.code).toBe('has_deliverable')
+  })
+
+  test('vlastita mapa s imenom (`zadaci/TASK-id_ime/`) prolazi i kad je datoteka od ranijeg spawna', () => {
+    const since = sad()
+    const p = upisi(join(tmpBaza, 'zadaci', 'TASK-9105_moj-rad', 'izvjestaj.pdf'), MINI_PDF, since - 3_600_000)
+    const v = evaluateCommitClosure({ taskId: 'TASK-9105', tags: lanac, resultSummary: `ISPORUKA: ${p}`, isporukaKorijeni: korijeni(), sinceMs: since })
+    expect(v.code).toBe('has_deliverable')
+  })
+
+  test('ID je granica riječi: TASK-910 nije vlasnik mape TASK-9106', () => {
+    const p = upisi(join(tmpBaza, 'TASK-9106', 'x.pdf'), MINI_PDF)
+    const v = evaluateCommitClosure({ taskId: 'TASK-910', tags: lanac, resultSummary: `ISPORUKA: ${p}`, isporukaKorijeni: korijeni(), sinceMs: sad() - 60_000 })
+    expect(v.accept).toBe(false)
+    expect(v.reason).toContain('drugom zadatku')
+  })
+
+  test('kritičar: put iz izvještaja u mapi DRUGOG zadatka se ne pripisuje ovom spawnu (ni svjež)', () => {
+    const since = sad() - 1000
+    const p = upisi(join(tmpBaza, 'TASK-9108', 'tudje.pdf'), MINI_PDF)
+    const found = nadjiIsporuke({ taskId: 'TASK-9107', sinceMs: since, resultText: `ISPORUKA: ${p}` }, cfg())
+    expect(found).toEqual([])
+  })
+
+  test('kritičar: isporuka samo s potpisom (bez pdftotext/ffprobe) daje PASS, ali razlog KAŽE da sadržaj nije provjeren', () => {
+    const since = sad() - 1000
+    upisi(join(tmpBaza, 'TASK-9109', 'samo-potpis.pdf'), MINI_PDF)
+    const prije = process.env.PATH
+    process.env.PATH = join(dir, 'prazan-path')   // bez pdftotext-a
+    try {
+      const o = critiqueSpawn({ taskId: 'TASK-9109', agentId: 'jelena', sinceMs: since, resultText: 'gotovo' }, cfg())
+      expect(o.verdict.status).toBe('pass')
+      expect(o.verdict.reason).toContain('samo potpis')
+    } finally { process.env.PATH = prije }
+  })
+})

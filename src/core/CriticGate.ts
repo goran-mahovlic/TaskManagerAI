@@ -1351,6 +1351,8 @@ export interface CheckResult extends PlannedCheck {
   okolina?: string
   /** TASK-5670 K1: provjera je ponovljena s duljim rokom nakon isteka. */
   ponovljeno?: boolean
+  /** TASK-5785: isporuka je prošla samo na potpisu (nema pdftotext/ffprobe) — sadržaj NIJE provjeren. */
+  samoPotpis?: boolean
 }
 
 const TEST_TALLY_RE = /(\d+)\s+pass\b[\s\S]{0,200}?(\d+)\s+fail\b/i
@@ -1439,6 +1441,7 @@ function toResult(check: PlannedCheck, out: RunOutput, ms: number): CheckResult 
     skipped: false,
     errorLine: ok ? '' : firstErrorLine(out),
     measured: tally ? { pass: Number(tally[1]), fail: Number(tally[2]) } : undefined,
+    ...(check.kind === 'isporuka' && ok && out.stdout.includes('provjeren samo potpis') ? { samoPotpis: true } : {}),
   }
 }
 
@@ -1787,9 +1790,15 @@ export function judge(
   const docRep = razina
     ? ` Dokumenti su provjereni do razine ${razina} (${OPIS_RAZINE[razina]})${razina === 'L2' ? '' : ' — SADRŽAJ NIJE provjeren'}: ${docChecked.map((p) => basename(p)).join(', ')}.`
     : ''
-  const isporukaRep = isporuke.length
-    ? ` Isporuke provjerene (postoji, potpis, pdftotext/ffprobe gdje ih ima): ${isporuke.map((c) => basename(c.target)).join(', ')}.`
-    : ''
+  // TASK-5785: potpis bez pdftotext/ffprobe i dalje daje PASS (inače bi čvor bez tih alata
+  // vratio 25/26 UNVERIFIABLE iz TASK-5360), ali razlog to KAŽE — kao razina dokumenta.
+  const isporukePune = isporuke.filter((c) => !c.samoPotpis)
+  const isporukePotpis = isporuke.filter((c) => c.samoPotpis)
+  const isporukaRep = (isporukePune.length
+    ? ` Isporuke provjerene (postoji, potpis, pdftotext/ffprobe): ${isporukePune.map((c) => basename(c.target)).join(', ')}.`
+    : '') + (isporukePotpis.length
+    ? ` Isporuke provjerene samo potpisom (nema pdftotext/ffprobe) — SADRŽAJ NIJE provjeren: ${isporukePotpis.map((c) => basename(c.target)).join(', ')}.`
+    : '')
   return {
     ...base,
     status: 'pass',

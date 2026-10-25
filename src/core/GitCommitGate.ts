@@ -28,7 +28,7 @@
 
 import { CHAIN_TAG, TEXT_ONLY_TAG, branchName, gitCommitCommand, isTextOnly } from './WorkflowTemplate'
 import { konfigPutanja } from './paths'
-import { izvuciOznakeIsporuke, jeIsporuka, korijeniIsporuke, provjeriPotpis, unutarKorijena } from './Isporuka'
+import { izvuciOznakeIsporuke, jeIsporuka, korijeniIsporuke, provjeriPotpis, unutarKorijena, vezaIsporuke, vezaPrihvatljiva } from './Isporuka'
 import { loadCriticConfig } from './CriticGate'
 import { statSync } from 'fs'
 import { basename } from 'path'
@@ -110,7 +110,15 @@ export interface CommitClosureInput {
    * prazno = raspored paketa). Zadano iz `critic-gate.json`; test ih ubrizgava.
    */
   isporukaKorijeni?: readonly string[]
+  /**
+   * Start zadatka/spawna (ms) — veže isporuku u ZAJEDNIČKOM dijelu korijena uz ovaj zadatak
+   * (mtime ≥ start), isto kao kritičar (TASK-5785). Bez njega prolazi samo mapa zadatka.
+   */
+  sinceMs?: number | null
 }
+
+/** Kontekst zadatka za `provjeriIsporukuNaDisku` (TASK-5785). */
+export interface IsporukaZadatka { taskId?: string | null; sinceMs?: number | null; skewMs?: number }
 
 /**
  * ISPORUKA DATOTEKE umjesto commita (TASK-5366, nalaz TASK-5360). Zadatak čiji je rad PDF,
@@ -121,10 +129,11 @@ export interface CommitClosureInput {
  * svaki postojeći PDF na stroju zatvorio zadatak), da postoji, nije prazna, ima ekstenziju
  * isporuke i potpis koji joj odgovara. Razlog nosi samo ime datoteke, ne put.
  */
-export function provjeriIsporukuNaDisku(path: string, korijeni?: readonly string[]): { ok: boolean; razlog: string } {
+export function provjeriIsporukuNaDisku(path: string, korijeni?: readonly string[], zadatak?: IsporukaZadatka): { ok: boolean; razlog: string } {
   const ime = basename(path)
   if (!jeIsporuka(path)) return { ok: false, razlog: `${ime} nije isporuka datoteke (kod se commita)` }
-  const k = korijeni ?? korijeniIsporuke(loadCriticConfig()).korijeni
+  const ccfg = korijeni && zadatak?.skewMs !== undefined ? null : loadCriticConfig()
+  const k = korijeni ?? korijeniIsporuke(ccfg!).korijeni
   if (!unutarKorijena(path, k)) return { ok: false, razlog: `${ime} je izvan dopuštenih korijena isporuke` }
   let size = 0
   try {
@@ -133,6 +142,17 @@ export function provjeriIsporukuNaDisku(path: string, korijeni?: readonly string
     size = st.size
   } catch { return { ok: false, razlog: `${ime} ne postoji` } }
   if (size === 0) return { ok: false, razlog: `${ime} je prazna` }
+  // TASK-5785: korijeni su zajednički — isporuka mora biti OVOG zadatka (mapa zadatka ili
+  // mtime ≥ start), inače agent zatvara zadatak tuđom isporukom.
+  const { veza, zadatak: vlasnik } = vezaIsporuke(path, {
+    taskId: zadatak?.taskId, sinceMs: zadatak?.sinceMs, skewMs: zadatak?.skewMs ?? ccfg?.mtimeSkewMs ?? 0, korijeni: k,
+  })
+  if (!vezaPrihvatljiva(veza)) {
+    const zasto = veza === 'tuda' ? `pripada drugom zadatku (${vlasnik})`
+      : veza === 'stara' ? 'je starija od starta zadatka'
+      : 'nije vezana uz zadatak (nije u mapi zadatka, a start zadatka nije poznat)'
+    return { ok: false, razlog: `${ime} ${zasto}` }
+  }
   return provjeriPotpis(path)
 }
 
@@ -153,7 +173,8 @@ export function evaluateCommitClosure(input: CommitClosureInput): CommitVerdict 
     }
   }
   const oznake = izvuciOznakeIsporuke(input.resultSummary)
-  const provjera = input.provjeraIsporuke ?? ((p: string) => provjeriIsporukuNaDisku(p, input.isporukaKorijeni))
+  const provjera = input.provjeraIsporuke
+    ?? ((p: string) => provjeriIsporukuNaDisku(p, input.isporukaKorijeni, { taskId: input.taskId, sinceMs: input.sinceMs }))
   const sudovi = oznake.map(p => ({ p, ...provjera(p) }))
   const dobre = sudovi.filter(x => x.ok)
   if (dobre.length > 0) {

@@ -14618,7 +14618,9 @@ async function handleUpdateTask(taskId: string, req: Request): Promise<Response>
         const gt = taskManager.getTask(taskId)
         const gTags = validatedData.tags !== undefined ? validatedData.tags : (gt?.tags || [])
         const gSummary = rs !== undefined ? String(rs) : (gt?.resultSummary || '')
-        const gUlaz = { taskId, tags: gTags, resultSummary: gSummary, scopeTags: gcfg.scopeTags }
+        // TASK-5785: start zadatka veže `ISPORUKA:` u zajedničkom korijenu uz OVAJ zadatak.
+        const gStart = gt?.startedAt ? Date.parse(gt.startedAt) : NaN
+        const gUlaz = { taskId, tags: gTags, resultSummary: gSummary, scopeTags: gcfg.scopeTags, sinceMs: Number.isFinite(gStart) ? gStart : null }
         // `git log` po repozitoriju je jedini skup dio ovog vratara, pa se pokreće TEK
         // kad je zadatak u dosegu i nema dokaza u tekstu — inače bi svaki PUT plaćao
         // proces po repozitoriju.

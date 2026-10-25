@@ -59,6 +59,34 @@ describe('F1 — pred-provjera vratara (§12): ono što API odbija s 400, daemon
     expect(s.ok).toBe(true)
   })
 
+  test('TASK-5785: sinceMs spawna veže ISPORUKA uz zadatak (stara i tuđa → blocked, svježa → prolazi)', async () => {
+    const { provjeriVratareZatvaranja } = await ucitaj()
+    const { mkdirSync, writeFileSync, utimesSync } = await import('fs')
+    const PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n'
+    const tmp = join(sandbox, 'tm-tmp')
+    const stari = process.env.TM_TMP_ROOT
+    process.env.TM_TMP_ROOT = tmp
+    try {
+      const since = Date.now() - 60_000
+      const pisi = (rel: string, mtimeMs?: number) => {
+        const p = join(tmp, rel); mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, PDF)
+        if (mtimeMs !== undefined) utimesSync(p, mtimeMs / 1000, mtimeMs / 1000)
+        return p
+      }
+      const sud = (p: string) => provjeriVratareZatvaranja({
+        taskId: 'TASK-9915', tags: ['lanac'], projectId: null, resultText: `ISPORUKA: ${p}`, sinceMs: since, gitDokazFn: () => [],
+      })
+      const staro = sud(pisi('zajednicko/staro.pdf', since - 3_600_000))
+      expect(staro.ok).toBe(false)
+      expect(staro.razlog).toContain('starija od starta zadatka')
+      const tudje = sud(pisi('zadaci/TASK-9916_drugi/svjeze.pdf'))
+      expect(tudje.ok).toBe(false)
+      expect(sud(pisi('zajednicko/svjeze.pdf')).ok).toBe(true)
+    } finally {
+      if (stari === undefined) delete process.env.TM_TMP_ROOT; else process.env.TM_TMP_ROOT = stari
+    }
+  })
+
   test('neoznačen zadatak ne dira nijednog vratara', async () => {
     const { provjeriVratareZatvaranja } = await ucitaj()
     expect(provjeriVratareZatvaranja({ taskId: 'TASK-F1', tags: [], projectId: null, resultText: 'bilo što' }).ok).toBe(true)

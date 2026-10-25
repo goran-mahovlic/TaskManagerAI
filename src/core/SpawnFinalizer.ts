@@ -85,6 +85,8 @@ export interface VratarUlaz {
   tags: string[] | null | undefined
   projectId: string | null | undefined
   resultText: string
+  /** Start spawna (ms) — veže `ISPORUKA:` u zajedničkom korijenu uz ovaj zadatak (TASK-5785). */
+  sinceMs?: number | null
   log?: Zapisivac
   /** Ubrizgavanje radi testa (inače `findTaskCommits`). */
   gitDokazFn?: (taskId: string, cfg: ReturnType<typeof loadGitCommitGateConfig>) => ReturnType<typeof findTaskCommits>
@@ -118,7 +120,7 @@ export function provjeriVratareZatvaranja(u: VratarUlaz): VratarSud {
   try {
     const gcfg = loadGitCommitGateConfig()
     if (gcfg.enabled) {
-      const ulaz = { taskId: u.taskId, tags, resultSummary: u.resultText, scopeTags: gcfg.scopeTags }
+      const ulaz = { taskId: u.taskId, tags, resultSummary: u.resultText, scopeTags: gcfg.scopeTags, sinceMs: u.sinceMs }
       const bez = evaluateCommitClosure(ulaz)
       // `git log` po repozitoriju je jedini skup dio — pokreće se TEK kad je zadatak u
       // dosegu i nema dokaza u tekstu (isti redoslijed kao TaskWebUI.ts:10310).
@@ -248,7 +250,7 @@ export async function finalizirajSpawn(u: FinalizacijaUlaz): Promise<Finalizacij
       : await dohvatiZadatakHttp(u.apiBase, u.taskId, u.fetchFn)
     const sud = provjeriVratareZatvaranja({
       taskId: u.taskId, tags: kontekst?.tags ?? [], projectId: kontekst?.projectId ?? null,
-      resultText, log,
+      resultText, sinceMs: u.sinceMs, log,
     })
     if (!sud.ok) {
       treatAsDone = false

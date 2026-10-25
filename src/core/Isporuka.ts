@@ -228,6 +228,56 @@ export function unutarKorijena(path: string, korijeni: readonly string[]): boole
   })
 }
 
+// ─── Veza isporuke sa zadatkom (TASK-5785) ───────────────────────────────────
+
+/**
+ * Korijeni isporuke su ZAJEDNIČKI (tmp korijen, privitci), pa „unutar korijena" ne kaže ČIJA
+ * je datoteka — bez veze agent navede svježu isporuku drugog zadatka (sigurnosni pregled
+ * TASK-5777). Veza se čita iz puta i vremena:
+ *   `vlastita` — put ispod korijena ima mapu ovog zadatka (`TASK-id/` ili `TASK-id_ime/`),
+ *   `tuda`     — ima mapu DRUGOG zadatka; ne vrijedi ni kad je svježa (zadaci rade usporedno),
+ *   `svjeza` / `stara` — zajednički dio korijena: mtime ≥ start zadatka − skew, odnosno manji,
+ *   `nepoznato` — zajednički dio korijena, a start zadatka nije poznat.
+ * Prihvatljive su samo `vlastita` i `svjeza`.
+ */
+export type VezaIsporuke = 'vlastita' | 'tuda' | 'svjeza' | 'stara' | 'nepoznato'
+
+const MAPA_ZADATKA_RE = /^(TASK-\d+)(?![0-9])/i
+
+function stvarniPut(p: string): string {
+  try { return realpathSync(expandHome(p)) } catch { return resolve(expandHome(p)) }
+}
+
+/** Zadatak čija je mapa na putu ispod korijena (prva sastavnica `TASK-<n>…`), ili null. */
+export function zadatakIzPuta(path: string, korijeni: readonly string[]): string | null {
+  const stvarni = stvarniPut(path)
+  for (const k of korijeni) {
+    if (!k) continue
+    const kk = stvarniPut(k)
+    if (stvarni !== kk && !stvarni.startsWith(kk + '/')) continue
+    for (const dio of stvarni.slice(kk.length).split('/')) {
+      const m = MAPA_ZADATKA_RE.exec(dio)
+      if (m) return m[1].toUpperCase()
+    }
+    return null
+  }
+  return null
+}
+
+export function vezaIsporuke(
+  path: string,
+  o: { taskId: string | null | undefined; sinceMs?: number | null; skewMs?: number; korijeni: readonly string[] },
+): { veza: VezaIsporuke; zadatak: string | null } {
+  const zadatak = zadatakIzPuta(path, o.korijeni)
+  if (zadatak) return { veza: zadatak === String(o.taskId || '').toUpperCase() ? 'vlastita' : 'tuda', zadatak }
+  if (typeof o.sinceMs !== 'number' || !Number.isFinite(o.sinceMs) || o.sinceMs <= 0) return { veza: 'nepoznato', zadatak: null }
+  let mtime = 0
+  try { mtime = statSync(path).mtimeMs } catch { return { veza: 'stara', zadatak: null } }
+  return { veza: mtime >= o.sinceMs - (o.skewMs ?? 0) ? 'svjeza' : 'stara', zadatak: null }
+}
+
+export const vezaPrihvatljiva = (v: VezaIsporuke): boolean => v === 'vlastita' || v === 'svjeza'
+
 // ─── Otkrivanje isporuka ovog spawna ─────────────────────────────────────────
 
 export interface IsporukaCfg {
@@ -287,8 +337,9 @@ export function nadjiIsporuke(
     setaj(mapa, 0)
   }
 
+  // Put iz izvještaja u mapi DRUGOG zadatka nije rad ovog spawna ni kad je svjež (TASK-5785).
   for (const p of izvuciPutoveIsporuka(input.resultText, cfg.isporukaEkstenzije)) {
-    if (unutarKorijena(p, korijeni)) uzmi(p)
+    if (unutarKorijena(p, korijeni) && vezaIsporuke(p, { taskId: input.taskId, korijeni }).veza !== 'tuda') uzmi(p)
   }
   return out
 }
