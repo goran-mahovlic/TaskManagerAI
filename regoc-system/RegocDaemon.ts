@@ -8542,8 +8542,18 @@ async function processP1Tasks(db: Database): Promise<void> {
       return true
     }
     if (nalozi.length > 0 && tier.spawnOnRequest && !tier.autonomousQueue) {
-      log(`▶️ [nalog] ${nalozi.length} zadatak(a) pušten ručno — prolaze unatoč „${tier.reason}"`)
-      tasks = [...nalozi, ...poProvideru.ostali.filter(t => !nalozi.includes(t))]
+      // TASK-086: 85–95 % (`multiAgent=false`) vrijedi „jedan po jedan" i za nalog. Prije je
+      // nalog prolazio pokraj spawna koji već radi, pa je na potrošenoj sesiji radilo više
+      // Anthropic agenata usporedno. Grana `else if (!tier.multiAgent …)` niže to nije
+      // hvatala: ondje je `autonomousQueue=true`, a ta razina uvijek ima `multiAgent=true`.
+      if (!tier.multiAgent && activeAgentSpawns.size >= 1) {
+        log(`${live ? '⛔' : '👁️'} [autonomy${live ? '' : ' SHADOW'}] ${tier.reason} — već radi ${activeAgentSpawns.size} spawn(ova), ${nalozi.length} nalog(a) čeka da završi`)
+        if (live && !pustiVanAnthropica(tier.reason)) return
+        if (!live) tasks = [...nalozi, ...poProvideru.ostali.filter(t => !nalozi.includes(t))]
+      } else {
+        log(`▶️ [nalog] ${nalozi.length} zadatak(a) pušten ručno — prolaze unatoč „${tier.reason}"`)
+        tasks = [...nalozi, ...poProvideru.ostali.filter(t => !nalozi.includes(t))]
+      }
     } else if (tasks.length > 0) {
       if (!tier.autonomousQueue) {
         if (poProvideru.anthropic.length) log(`${live ? '⛔' : '👁️'} [autonomy${live ? '' : ' SHADOW'}] ${tier.reason} — ${poProvideru.anthropic.length} zadataka čeka obnovu kvote`)
@@ -8960,6 +8970,9 @@ async function mainLoop(): Promise<void> {
   log('  • Sistemski upiti → REGOČ (sam odgovara)')
   log(`  • Max concurrent spawns: ${maxAgentConcurrent()} (postavka TaskManagera '${CONCURRENCY_KEY}', uživo ≤5 s — Config → Usporedni agenti)`)
   { const th = currentAutonomyThresholds(); log(`  • Vrata autonomije: sesija ${th.sessionAutonomy}/${th.sessionCaution}/${th.sessionBlock} %, tjedan ${th.weeklyBlock} % (postavka TaskManagera 'autonomy.*', uživo ≤5 s — Config → Vrata autonomije)`) }
+  // TASK-086: u SHADOW-u se pragovi samo zapisuju — auto-exec pokreće agente i na 95 % i nakon
+  // 429. Bez ovog retka postavka na Config stranici izgleda kao da vrijedi, a ne vrijedi.
+  if (!isEnabled('autonomyGate', false)) log(`  ⚠️ Vrata autonomije su u SHADOW načinu (features.json autonomyGate=false) — pragovi se samo bilježe, agenti kreću i na potrošenoj sesiji`)
   // TASK-5015: okolina više ne odlučuje. Ako je još postavljena, to je trag stare
   // konfiguracije (npr. docker-compose) — upozori jednom pri pokretanju.
   if (process.env[CONCURRENCY_ENV] !== undefined && process.env[CONCURRENCY_ENV] !== '') {
