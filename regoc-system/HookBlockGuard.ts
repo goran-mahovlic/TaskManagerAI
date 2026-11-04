@@ -124,12 +124,16 @@ function kvotaVerdict(postotak: number | null | undefined): HookBlockVerdict {
 }
 
 export function jePrekidKvote(exitCode: number, stdout: string, stderr: string, meta: SpawnMeta): boolean {
-  const nijeZavrsio = meta.numTurns === 0 || exitCode !== 0
+  // Strukturirano polje omotnice (2. pokušaj TASK-131: exit 1, num_turns 68, is_error, api_error_status 429,
+  // result „You've hit your session limit · resets 8:50pm”) — CLI ga piše, model ne.
+  if (meta.apiErrorStatus === 429) return true
+  const nijeZavrsio = meta.numTurns === 0 || exitCode !== 0 || meta.isError === true
   if (!nijeZavrsio) return false
   if (typeof meta.sessionPercentAfter === 'number' && meta.sessionPercentAfter >= 100) return true
   // Tekst rezultata samo kad model nije napravio NIJEDAN korak (onda je to poruka CLI-ja, ne modela);
   // inače samo stderr — model ne smije izazvati „povrat zbog kvote” onim što napiše.
-  const hay = `${meta.numTurns === 0 ? extractResultText(stdout || '') : ''}\n${stderr || ''}`.slice(0, 20_000)
+  // Uz `is_error` je `result` poruka CLI-ja o grešci, ne izvještaj modela.
+  const hay = `${meta.numTurns === 0 || meta.isError === true ? extractResultText(stdout || '') : ''}\n${stderr || ''}`.slice(0, 20_000)
   return KVOTA_PATTERNS.some((p) => p.test(hay))
 }
 
@@ -240,6 +244,10 @@ export interface SpawnMeta {
   numTurns?: number | null
   /** TASK-5959: postotak sesije iz mjerila odmah nakon spawna; ≥ 100 uz nedovršen rad = prekid kvote. */
   sessionPercentAfter?: number | null
+  /** TASK-5959: `is_error` omotnice — tada je `result` poruka CLI-ja, ne modela. */
+  isError?: boolean
+  /** TASK-5959: `api_error_status` omotnice (429 = kvota). */
+  apiErrorStatus?: number | null
 }
 
 export function classifySpawnOutcome(

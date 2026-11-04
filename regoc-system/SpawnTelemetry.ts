@@ -86,6 +86,8 @@ export interface SpawnEnvelope {
   /** Kanonsko ime modela iz `modelUsage` (npr. claude-haiku-4-5-20251001). */
   model: string | null
   isError: boolean
+  /** TASK-5959: `api_error_status` omotnice (npr. 429 = kvota/rate limit) — polje CLI-ja, ne tekst modela. */
+  apiErrorStatus?: number | null
   /** Kratko objašnjenje zašto se palo na fallback (za dnevnik), ili null. */
   parseNote: string | null
 }
@@ -209,6 +211,7 @@ export function parseSpawnOutput(stdout: string): SpawnEnvelope {
     durationMs: optNum(j.duration_ms),
     model: folded.model,
     isError: j.is_error === true,
+    apiErrorStatus: optNum(j.api_error_status),
     parseNote: null,
   }
 }

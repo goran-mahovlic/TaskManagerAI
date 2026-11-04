@@ -4094,7 +4094,7 @@ function spawnAgentOnDemand(
         // `num_turns` iz omotnice: 0 = CLI nije napravio nijedan modelski korak → blokada,
         // iako exit kod i `subtype` izgledaju kao uspjeh.
         // TASK-5959: uz postotak sesije poslije spawna — 100 % uz nedovršen rad je prekid kvote (429), ne „no-turns”.
-        const outcome = classifySpawnOutcome(exitCode, resultText, stderr, { numTurns: envelope.numTurns, sessionPercentAfter })
+        const outcome = classifySpawnOutcome(exitCode, resultText, stderr, { numTurns: envelope.numTurns, sessionPercentAfter, isError: envelope.isError, apiErrorStatus: envelope.apiErrorStatus ?? null })
 
         if (outcome.kind === 'blocked') {
           runOutcome = 'blocked'
