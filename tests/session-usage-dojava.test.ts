@@ -118,4 +118,31 @@ describe('session_usage — dojava kroz izlazni pretinac ploče', () => {
     const r = Bun.spawnSync(['python3', '-c', kod], { env: { PATH: process.env.PATH ?? '', TM_HOME: home } })
     expect(r.stdout.toString().trim()).toBe('u-1|')
   })
+
+  test('TASK-077: --hook stop iz razgovora — oznaka poteza iz stdina, poruka sa satom reseta i tjednom', () => {
+    const { home, pretinac } = pripremi()
+    // probe bez mreže: podmetnuti rate-limit headeri (5h reset 18:00 UTC = 19:00 Zagreb, 7d 5. 11. 08:00 UTC)
+    const kod = [
+      'import importlib.util, sys',
+      `spec = importlib.util.spec_from_file_location("su", ${JSON.stringify(SKRIPTA)})`,
+      'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
+      'm.probe_with_reload = lambda: {"anthropic-ratelimit-unified-5h-utilization": "0.41", "anthropic-ratelimit-unified-7d-utilization": "0.12",',
+      '  "anthropic-ratelimit-unified-5h-reset": "1793469600", "anthropic-ratelimit-unified-7d-reset": "1793865600"}',
+      'sys.argv = ["session_usage.py", "--hook", "stop"]',
+      'm.main()',
+    ].join('\n')
+    const pokreni = () => Bun.spawnSync(['python3', '-c', kod], {
+      env: { PATH: process.env.PATH ?? '', HOME: '/nepostojeci', TM_HOME: home },
+      stdin: new TextEncoder().encode(JSON.stringify({ session_id: 'ses-grupa', potez: '4711' })),
+    })
+    expect(pokreni().exitCode).toBe(0)
+    expect(pokreni().exitCode).toBe(0)            // isti potez drugi put → SKIP
+    const imena = stavke(pretinac)
+    expect(imena.length).toBe(1)
+    const tekst = JSON.parse(readFileSync(join(pretinac, imena[0]!), 'utf8')).tekst as string
+    expect(tekst).toMatch(/^📊 Sesija \(5h\): 41%, reset u 19:00 \(.+\) · Tjedan \(7d\): 12%, reset 5\. 11\. 09:00$/)
+    expect(log(home)).toContain('OK chat=-1001234567890')
+    expect(log(home)).toContain('SKIP chat=-1001234567890 (dojava za ovaj potez je već poslana)')
+    expect(JSON.parse(readFileSync(join(home, 'data', 'session_usage.telegram.state.json'), 'utf8'))['telegram:-1001234567890'].potez).toBe('4711')
+  })
 })

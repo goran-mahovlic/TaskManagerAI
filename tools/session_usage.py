@@ -535,14 +535,30 @@ def send_telegram(text: str, session_id: str, potez: str = "") -> None:
         _tg_log(f"{stamp} ERROR chat={chat} :: {type(ex).__name__}: {ex}")
 
 
+def _sat(iso: str, s_datumom: bool = False) -> str:
+    """Sat (i po želji nadnevak) u ZONA-i: "15:00" ili "5. 11. 09:00"; "?" ako vremena nema."""
+    if not iso:
+        return "?"
+    try:
+        dt = datetime.fromisoformat(iso)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.astimezone(ZONA)
+        return f"{dt.day}. {dt.month}. {dt:%H:%M}" if s_datumom else f"{dt:%H:%M}"
+    except Exception:
+        return "?"
+
+
 def _oneline(e: dict) -> str:
-    """Kratki jednoredni sažetak za hook systemMessage."""
+    """Kratki jednoredni sažetak za hook systemMessage i dojavu u chat (TASK-077): % sesije (5h)
+    i sat njezina reseta po Zagrebu, % tjedna (7d) i nadnevak tjednog reseta."""
     sp, wp = e["session_percent"], e["weekly_percent"]
     sess = f"{sp:.0f}%" if sp is not None else "?"
     wk = f"{wp:.0f}%" if wp is not None else "?"
     warn = "  ⚠️ BLIZU LIMITA" if sp is not None and sp >= 90 else ""
-    return (f"📊 Sesija (5h): {sess} · Tjedan (7d): {wk} · "
-            f"reset sesije {_rel(e['session_reset_at'])}{warn}")
+    return (f"📊 Sesija (5h): {sess}, reset u {_sat(e['session_reset_at'])} "
+            f"({_rel(e['session_reset_at'])}) · Tjedan (7d): {wk}, reset "
+            f"{_sat(e['weekly_reset_at'], s_datumom=True)}{warn}")
 
 
 def hook_stop(session_id: str = "", potez: str = "") -> None:
@@ -613,7 +629,9 @@ def main() -> None:
             ulaz = {}
         session_id = str(ulaz.get("session_id", "") or "")
         if mode == "stop":
-            hook_stop(session_id, _potez_iz_transkripta(str(ulaz.get("transcript_path") or "")))
+            # TASK-077: razgovor ploče (bez kuka) sam predaje oznaku poteza (ID poruke na koju je odgovorio)
+            potez = str(ulaz.get("potez") or "") or _potez_iz_transkripta(str(ulaz.get("transcript_path") or ""))
+            hook_stop(session_id, potez)
         elif mode == "prompt":
             hook_prompt(session_id)
         return
