@@ -6667,6 +6667,42 @@ async function izvediPresuduRevizije(db: Database, d: BlockedDecision, klaseUziv
       if (!b.ok) log(`  ⚠️ [revizija] zatvaranje ${d.taskId} → HTTP ${b.status}`)
       return b.ok
     }
+    case 'zatvori-commit': {
+      if (!klaseUzivo.includes('commit')) return false
+      // TASK-070: commit je dodan poslije blokade — zatvara se bez novog rada agenta, istim
+      // dvokorakom kao deploy. Ploča na PUT-u ponovno pita vratar commita (findTaskCommits).
+      const a = await api(`/${d.taskId}`, 'PUT', { status: 'in_progress', progressNotes: [`revizija-blokiranih: ${d.razlog}`] })
+      if (!a.ok) { log(`  ⚠️ [revizija] ${d.taskId} → in_progress HTTP ${a.status}: ${(await a.text()).slice(0, 200)}`); return false }
+      const redci = (d.commiti || []).slice(0, 10).map(c => `${c.sha} ${d.taskId}${c.repo ? ` (${c.repo.replace(HOME, '~')})` : ''}`)
+      const b = await api(`/${d.taskId}`, 'PUT', {
+        status: 'completed',
+        ...(d.oznake ? { tags: d.oznake } : {}),
+        resultSummary: `Rad dokazan commitom — zatvorila revizija blokiranih (klasa commit, TASK-070): ${d.razlog}\n` +
+          (redci.length ? `${redci.join('\n')}\n` : '') + `REGOC-STATUS: DONE — commit postoji, vratar commita prolazi`,
+      }, zaglavljaZatvaraca())
+      if (!b.ok) {
+        log(`  ⚠️ [revizija] zatvaranje ${d.taskId} → HTTP ${b.status}: ${(await b.text()).slice(0, 300)}`)
+        // Ne ostavljaj zadatak u in_progress bez spawna: vrati ga u blocked s istim razlogom.
+        await api(`/${d.taskId}`, 'PUT', { status: 'blocked', blockedReason: 'BLOCKED: vratar commita (no_commit) — zatvaranje iz revizije odbijeno, v. dnevnik daemona' })
+        return false
+      }
+      logEvent(db, 'blocked_commit_close', d.assignee || 'unassigned', `${d.taskId} ${redci.length} commit(a)`)
+      return true
+    }
+    case 'vrati-commit': {
+      if (!klaseUzivo.includes('commit')) return false
+      // Uputa PRIJE povrata u red: sljedeći spawn je dobiva kroz TaskInstructionsInject.
+      if (d.uputa) {
+        const u = await api(`/${d.taskId}/uputa`, 'POST', { text: d.uputa, author: 'revizija-blokiranih' })
+        if (!u.ok) { log(`  ⚠️ [revizija] uputa ${d.taskId} → HTTP ${u.status}: ${(await u.text()).slice(0, 200)}`); return false }
+      }
+      const r = await api(`/${d.taskId}/reclaim`, 'POST', { from: 'blocked', by: 'revizija-blokiranih', reason: d.razlog })
+      if (!r.ok) { log(`  ⚠️ [revizija] reclaim ${d.taskId} → HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`); return false }
+      if (d.oznake) await api(`/${d.taskId}`, 'PUT', { tags: d.oznake })
+      logEvent(db, 'blocked_redrive', d.assignee || 'unassigned', `${d.taskId} ${d.klasa} ${d.presuda}`)
+      javi(`↩️ [revizija] ${d.taskId}${naslov} (${d.assignee}) — ${d.razlog}`)
+      return true
+    }
     case 'goranu':
     case 'strop': {
       // Restriktivna radnja (ništa ne pušta) — izvodi se uživo za svaku klasu, ne samo klaseUzivo.

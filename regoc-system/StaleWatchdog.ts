@@ -22,6 +22,10 @@ import { homedir } from 'os'
 
 import { disanje, lanacVoditelja } from './VoditeljPogon'
 import { citajStanje as citajStanjeVoditelja, citajPostavke as citajPostavkeVoditelja } from './VoditeljLanca'
+import {
+  evaluateCommitClosure, expandRepos, findTaskCommits, formatCommitUputa, loadGitCommitGateConfig, shouldEnforceCommit,
+  type CommitRef, type GitCommitGateConfig,
+} from './GitCommitGate'
 
 const HOME = process.env.HOME || homedir()
 export const STALE_WATCHDOG_CONFIG_PATH = join(HOME, '.claude', 'regoc', 'config', 'stale-watchdog.json')
@@ -348,7 +352,7 @@ export function formatDecisionLine(d: StaleDecision): string {
 // ════════════════════════════════════════════════════════════════════════════════════════
 
 
-export const BLOK_KLASE = ['prolazno', 'kriticar', 'covjek', 'odluka', 'lanac', 'datum', 'deploy',
+export const BLOK_KLASE = ['prolazno', 'kriticar', 'covjek', 'odluka', 'lanac', 'datum', 'deploy', 'commit',
   'sustav', 'sigurnost', 'novac', 'vanjsko', 'zastarjelo', 'nepoznato'] as const
 export type BlokKlasa = typeof BLOK_KLASE[number]
 
@@ -489,7 +493,7 @@ const DORA_U_KLASU: Record<string, BlokKlasa> = {
   LANAC: 'lanac', CRITIC: 'kriticar', DATUM: 'datum', ZASTARJELO: 'zastarjelo', DEPLOY: 'deploy', GORAN: 'odluka',
 }
 /** Strojni kod na početku razloga: `<KLASA>: opis` (§3, „razlog počinje strojnim kodom”). */
-const KOD_KLASE = /^(PROLAZNO|KRITICAR|COVJEK|ODLUKA|LANAC|DATUM|DEPLOY|SUSTAV|SIGURNOST|NOVAC|VANJSKO|ZASTARJELO|NEPOZNATO)\s*:/
+const KOD_KLASE = /^(PROLAZNO|KRITICAR|COVJEK|ODLUKA|LANAC|DATUM|DEPLOY|COMMIT|SUSTAV|SIGURNOST|NOVAC|VANJSKO|ZASTARJELO|NEPOZNATO)\s*:/
 
 /** Ime servisa iz „čeka restart <servis>” (deploy klasa); null kad ga nema. */
 export function servisIzRazloga(reason: string | null | undefined): string | null {
@@ -509,6 +513,8 @@ function klasaIzRazloga(r: string): { klasa: BlokKlasa; izvor: string } | null {
   if (/siro(č|c)e\s*×\s*3/i.test(reason)) return { klasa: 'prolazno', izvor: 'siroče ×3' }
   if (/^(č|c)eka slobodno mjesto/i.test(reason)) return { klasa: 'prolazno', izvor: 'čeka slobodno mjesto' }
   if (/CRITIC_FAILED/.test(reason)) return { klasa: 'kriticar', izvor: 'CRITIC_FAILED' }
+  // TASK-070: SpawnFinalizer.provjeriVratareZatvaranja piše „BLOCKED: vratar commita (no_commit) — …”.
+  if (/vratar commita \(no_commit\)/i.test(reason)) return { klasa: 'commit', izvor: 'GitCommitGate no_commit' }
   if (servisIzRazloga(reason)) return { klasa: 'deploy', izvor: 'čeka restart servisa' }
   const dora = DORIN_PREFIKS.exec(reason)
   if (dora && DORA_U_KLASU[dora[1]!]) return { klasa: DORA_U_KLASU[dora[1]!]!, izvor: `Dora TASK-5201 ${dora[1]}` }
@@ -596,7 +602,8 @@ export interface BlockedReviewConfig {
 export const DEFAULT_BLOCKED_REVIEW_CONFIG: BlockedReviewConfig = {
   intervalMinutes: 60,
   // QA-5205 N2 / dizajn §12: `prolazno` tek nakon 48 h uživo za lanac i deploy bez incidenta.
-  klaseUzivo: ['lanac', 'deploy'],
+  // TASK-070: `commit` zatvara samo uz dokaz iz gita, a povrat izvršitelju ide istim proračunom kao lanac.
+  klaseUzivo: ['lanac', 'deploy', 'commit'],
   maxRedrive: 3,
   maxPustanjaPoProlazu: 3,
   maxUsdPoPustanju: 5,
@@ -703,7 +710,7 @@ export function sljedecaRevizijaMs(
       const rand = opts.rand ?? stabilanRand(`${opts.taskId || ''}#${redrive}`)
       return ulazakMs + jitteredBackoff(redrive + 1, { stepMs: 6 * H_MS, maxMs: 72 * H_MS, rand })
     }
-    case 'kriticar': case 'deploy': case 'lanac': return ulazakMs + H_MS
+    case 'kriticar': case 'deploy': case 'lanac': case 'commit': return ulazakMs + H_MS
     case 'covjek': case 'odluka': case 'nepoznato': return sljedeciKorak(ulazakMs, cfg.podsjetnikCovjekSati * H_MS, opts.now)
     case 'sustav': case 'sigurnost': case 'novac': case 'vanjsko': return sljedeciKorak(ulazakMs, cfg.podsjetnikRizikDana * D_MS, opts.now)
     default: return null
@@ -712,13 +719,21 @@ export function sljedecaRevizijaMs(
 
 // ─── Odluka (§5) ───────────────────────────────────────────────────────────────────────
 export type BlockedVerdict = 'ceka' | 'izuzet' | 'pusti' | 'otpusti-lanac' | 'popravi-lanac'
-  | 'zatvori-deploy' | 'goranu' | 'razina2' | 'strop'
+  | 'zatvori-deploy' | 'zatvori-commit' | 'vrati-commit' | 'goranu' | 'razina2' | 'strop'
 /** Presude koje zadatak vraćaju u rad — samo za njih vrijedi `klaseUzivo` i proračun. */
-export const PUSTANJA: BlockedVerdict[] = ['pusti', 'otpusti-lanac', 'zatvori-deploy']
+export const PUSTANJA: BlockedVerdict[] = ['pusti', 'otpusti-lanac', 'zatvori-deploy', 'zatvori-commit', 'vrati-commit']
+/** Puštanja koja pokreću novi spawn, pa troše proračun prolaza (§5.4). Zatvaranja ne troše ništa. */
+export const PUSTANJA_SA_SPAWNOM: BlockedVerdict[] = ['pusti', 'otpusti-lanac', 'vrati-commit']
 
 export interface UzrokProvjera { ok: boolean; razlog: string }
 export interface RoditeljLanca { id: string; status: string; imaBlocks: boolean }
 export interface DeployProvjera { servis: string | null; exit: number | null; izlaz: string }
+/**
+ * Klasa `commit` (TASK-070): sud vratara commita ponovljen u OVOM prolazu (`findTaskCommits`).
+ * `prihvaca` = ploča bi sada pustila `completed` (commit postoji, oznaka samo-tekst ili vratar
+ * više ne provodi); `uputa` = tekst za izvršitelja kad commita još nema.
+ */
+export interface CommitProvjera { prihvaca: boolean; kod: string; refs: CommitRef[]; razlog: string; uputa: string }
 
 export interface BlockedReviewInput {
   now: number
@@ -738,6 +753,8 @@ export interface BlockedReviewInput {
   deploy?: DeployProvjera
   /** P0a (popravci kritičara) u pogonu i `criticRepairLoopLive` — tek tada kritičar ide dalje. */
   kriticarSpreman?: boolean
+  /** Klasa `commit`: git ponovno pregledan u ovom prolazu (TASK-070). */
+  commit?: CommitProvjera
 }
 
 export interface BlockedDecision {
@@ -757,6 +774,10 @@ export interface BlockedDecision {
   oznake?: string[]
   /** Roditelji kojima nedostaje `blocks` (popravi-lanac). */
   roditeljiBezBlocks?: string[]
+  /** `vrati-commit`: uputa izvršitelju (POST /uputa prije povrata u red). */
+  uputa?: string
+  /** `zatvori-commit`: commiti koji dokazuju rad — idu u result_summary zatvaranja. */
+  commiti?: CommitRef[]
 }
 
 const ASSIGNEE_BEZ_AGENTA = ['regoc', 'user', '']
@@ -828,6 +849,27 @@ export function decideBlockedTask(task: BlockedTask, u: BlockedReviewInput): Blo
       }
       return odl('ceka', `lanac: čeka ${rod.filter(r => r.status !== 'completed').map(r => `${r.id} (${r.status})`).join(', ')}`)
     }
+    case 'commit': {
+      // Git se gleda u SVAKOM prolazu: commit koji je netko dodao poslije blokade zatvara zadatak
+      // bez novog rada agenta (TASK-061/063). Zatvaranje ne pokreće rad, pa ne pita rizik ni rok.
+      const c = u.commit
+      if (!c) return odl('ceka', 'commit: git nije pregledan u ovom prolazu')
+      if (c.prihvaca) {
+        return odl('zatvori-commit', `commit: ${c.razlog} — zatvaram bez novog rada agenta`, { oznake: withBlokTag(tags, 'commit'), commiti: c.refs })
+      }
+      if (u.projektArhiviran) return odl('razina2', 'commit: projekt je archived')
+      if (prestar) return odl('razina2', `commit: u blocked ${Math.floor(danaUBlocked)} d (> ${cfg.najstarijiZaAutomatskiDana} d) — vjerojatno zastarjelo`)
+      if (ASSIGNEE_BEZ_AGENTA.includes(assignee)) return odl('razina2', `commit: assignee '${assignee || '—'}' nije agent kojem se može vratiti`)
+      if (redrive >= cfg.maxRedrive) return goranu('covjek', `commit: ${redrive}/${cfg.maxRedrive} povrata izvršitelju potrošeno, commita i dalje nema`, 'strop')
+      if (u.ukupnoUsd > cfg.maxUsdPoZadatku) return goranu('novac', `zadatak je već potrošio ${u.ukupnoUsd.toFixed(2)} USD (> ${cfg.maxUsdPoZadatku})`, 'strop')
+      if (u.procjenaUsd > cfg.maxUsdPoPustanju) return goranu('novac', `procjena povrata ${u.procjenaUsd.toFixed(2)} USD > ${cfg.maxUsdPoPustanju} USD`)
+      // Rok (1 h od ulaska) daje vremena da commit doda netko drugi — tada je put zatvaranje, ne spawn.
+      if (sljedeca !== null && u.now < sljedeca) return odl('ceka', `commit: još nema commita; povrat izvršitelju za ${formatAge(sljedeca - u.now)}`)
+      if (!u.uzrokNestao.ok) return odl('ceka', `commit: povrat čeka — ${u.uzrokNestao.razlog}`)
+      if (rizik) return goranu(rizik.klasa, `rizik ${rizik.naziv} („${rizik.pogodak}”) — uvijek Goranu, ne vraćam sam`)
+      return odl('vrati-commit', `commit: ${c.razlog} — vraćam izvršitelju s uputom (${redrive + 1}/${cfg.maxRedrive}, ≈${u.procjenaUsd.toFixed(2)} USD)`,
+        { oznake: withRedriveTag(withBlokTag(tags, 'commit'), redrive + 1), uputa: c.uputa })
+    }
   }
 
   // prolazno — provjera stvarnosti PRIJE svakog puštanja (§5.1, zaštita od Dorinih 37/52)
@@ -870,7 +912,7 @@ export function evaluateBlockedTasks(
   const udioMax = Math.max(2, Math.floor(cfg.maxUdioSpawnova * opts.budzet.spawnova24h))
   let n = 0
   let usd = opts.budzet.pustenoUsdDanas
-  const kandidati = sve.filter(d => d.presuda === 'pusti' || d.presuda === 'otpusti-lanac').sort((a, b) => a.ulazakMs - b.ulazakMs)
+  const kandidati = sve.filter(d => PUSTANJA_SA_SPAWNOM.includes(d.presuda)).sort((a, b) => a.ulazakMs - b.ulazakMs)
   for (const d of kandidati) {
     const preko =
       n >= cfg.maxPustanjaPoProlazu ? `${cfg.maxPustanjaPoProlazu} puštanja po prolazu`
@@ -881,6 +923,7 @@ export function evaluateBlockedTasks(
       d.razlog = `proračun: ${preko} — ${d.razlog}`
       d.presuda = 'ceka'
       d.oznake = undefined
+      d.uputa = undefined
       continue
     }
     n++
@@ -893,7 +936,7 @@ export function evaluateBlockedTasks(
 export function formatBlockedDecisionLine(d: BlockedDecision): string {
   const mark: Record<BlockedVerdict, string> = {
     ceka: '⏳', izuzet: '⏸️', pusti: '🔁', 'otpusti-lanac': '🔗', 'popravi-lanac': '🔧',
-    'zatvori-deploy': '✅', goranu: '🙋', razina2: '🔎', strop: '⛔',
+    'zatvori-deploy': '✅', 'zatvori-commit': '✅', 'vrati-commit': '↩️', goranu: '🙋', razina2: '🔎', strop: '⛔',
   }
   return `${mark[d.presuda]} ${d.taskId.padEnd(10)} ${(d.assignee || '-').padEnd(9)} ${d.klasa.padEnd(10)} ${d.presuda.padEnd(13)} ${d.razlog}`
 }
@@ -982,7 +1025,7 @@ export function procitajBudzet(now: number, logPath = REVIZIJA_BLOKIRANIH_LOG, r
   let usd = 0, broj = 0
   for (const r of citajJsonlRep(logPath)) {
     if (r?.nacin !== 'live' || !r?.izvedeno) continue
-    if (r.presuda !== 'pusti' && r.presuda !== 'otpusti-lanac') continue
+    if (!PUSTANJA_SA_SPAWNOM.includes(r.presuda)) continue
     if (parseVrijeme(r.ts) < od) continue
     usd += Number(r.usd_procjena) || 0
     broj++
@@ -1006,6 +1049,9 @@ export function makeBlockedReviewLookup(db: Db, opts: {
   kriticarSpreman?: boolean
   /** TASK-5959: način naplate čvora (NacinNaplate.odrediNacinNaplate); bez njega `kljuc`. */
   naplata?: NacinNaplate
+  /** Klasa `commit`: dokaz iz gita (zadano `findTaskCommits`); ubrizgava se u testu. */
+  gitDokaz?: (taskId: string, cfg: GitCommitGateConfig) => CommitRef[]
+  gitConfig?: GitCommitGateConfig
 }): (t: BlockedTask) => BlockedReviewInput {
   const arhivirani = new Set<string>()
   try { for (const r of db.prepare("SELECT id FROM projects WHERE status = 'archived'").all()) arhivirani.add(String(r.id)) } catch { /* bez projekata */ }
@@ -1077,12 +1123,44 @@ export function makeBlockedReviewLookup(db: Db, opts: {
     const servis = servisIzRazloga(t.blockedReason)
     const deploy = servis && opts.deploy ? opts.deploy(servis) : (servis ? undefined : { servis: null, exit: null, izlaz: '' })
 
+    const commit = klasificirajBlokadu(t, { projektiUvijekGoranu: opts.config.projektiUvijekGoranu, rizikPreteze: opts.config.rizikPretezeUvijek }).klasa === 'commit'
+      ? provjeriCommit(t, opts.gitConfig, opts.gitDokaz)
+      : undefined
+
     return {
       now: opts.now, config: opts.config, ulazakMs, redrive: redriveIzOznaka(t.tags), uzrokNestao: opts.uzrok,
       projektArhiviran: arhivirani.has(projekt), rjesenoDrugdje: rjeseno, procjenaUsd: Math.round(procjena * 100) / 100,
-      ukupnoUsd: ukupno.get(id) || 0, lanac, deploy, kriticarSpreman: !!opts.kriticarSpreman, naplata: opts.naplata,
+      ukupnoUsd: ukupno.get(id) || 0, lanac, deploy, kriticarSpreman: !!opts.kriticarSpreman, commit, naplata: opts.naplata,
     }
   }
+}
+
+/**
+ * Klasa `commit` (TASK-070): isti sud koji ploča donosi na PUT `completed`, ponovljen sada —
+ * `evaluateCommitClosure` nad dokazom iz gita. Prihvaća i kad vratar više ne provodi
+ * (isključen ili sjena) ili je zadatak u međuvremenu dobio oznaku samo-tekst.
+ */
+export function provjeriCommit(
+  t: Partial<BlockedTask> & { resultSummary?: string | null },
+  cfg: GitCommitGateConfig = loadGitCommitGateConfig(),
+  gitDokaz: (taskId: string, cfg: GitCommitGateConfig) => CommitRef[] = findTaskCommits,
+): CommitProvjera {
+  const id = String(t.id || '')
+  const uputa = formatCommitUputa(id, cfg)
+  let refs: CommitRef[] = []
+  try { refs = gitDokaz(id, cfg) } catch { refs = [] }
+  const v = evaluateCommitClosure({
+    taskId: id, tags: listaOznaka(t.tags), resultSummary: t.resultSummary ?? null, gitProof: refs, scopeTags: cfg.scopeTags,
+  })
+  if (v.accept) {
+    const gdje = Array.from(new Set(v.refs.map(r => r.repo).filter(Boolean) as string[])).map(r => r.replace(HOME, '~'))
+    return { prihvaca: true, kod: v.code, refs: v.refs, razlog: `${v.code}: ${v.reason}${gdje.length ? ` u ${gdje.join(', ')}` : ''}`, uputa }
+  }
+  if (!shouldEnforceCommit(v, cfg)) {
+    return { prihvaca: true, kod: v.code, refs: [], razlog: `vratar commita više ne provodi (enabled=${cfg.enabled}, live=${cfg.live})`, uputa }
+  }
+  const pregledano = expandRepos(cfg.repos).length
+  return { prihvaca: false, kod: v.code, refs: [], razlog: `nema commita s ${id.toUpperCase()} (pregledano repozitorija: ${pregledano})`, uputa }
 }
 
 /** Redak dnevnika revizije (§3) — isti oblik u sjeni i uživo. */
@@ -1174,7 +1252,7 @@ export function skupinaBlokade(
   // Izuzet i razina 2: daemon ih ne pušta sam. „Čeka tebe” ostaje (ljudski rad se ne skriva),
   // ali „sustav će ponovno pokušati” bi lagao.
   if (d.presuda === 'izuzet' || d.presuda === 'razina2') return 'ostalo'
-  if (['prolazno', 'lanac', 'deploy', 'kriticar'].includes(klasa)) return 'ponovno'
+  if (['prolazno', 'lanac', 'deploy', 'kriticar', 'commit'].includes(klasa)) return 'ponovno'
   return 'ostalo'
 }
 

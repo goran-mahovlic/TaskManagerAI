@@ -26,7 +26,7 @@
  * Autorica: Kosjenka (Architect), TASK-4264.
  */
 
-import { CHAIN_TAG, TEXT_ONLY_TAG, branchName, gitCommitCommand, isTextOnly } from './WorkflowTemplate'
+import { CHAIN_TAG, TEXT_ONLY_TAG, ZADANI_REPO_DOKUMENATA, branchName, gitCommitCommand, isTextOnly } from './WorkflowTemplate'
 import { homedir } from 'os'
 
 // ─── Prepoznavanje commita u tekstu ──────────────────────────────────────────
@@ -128,8 +128,27 @@ export function formatCommitHint(taskId?: string | null): string {
   return 'Zadatak otvoren po predlošku lanca mora ostaviti trag u gitu.\n' +
     `  grana:  ${branchName(id)}\n` +
     `  commit: ${gitCommitCommand(id, 6).replace(/\n\s*/g, ' ')}\n` +
+    `  repozitorij: repozitorij projekta u ~/app/<repo>; dokument ili analiza bez svog repozitorija → ${loadGitCommitGateConfig().repoDokumenata}\n` +
     `Zatim u result_summary zalijepi izlaz \`git log --oneline -1\` (SHA + ${id}).\n` +
     `Ako zadatak po prirodi ne dira kod, dodaj oznaku „${TEXT_ONLY_TAG}" (korak 4) i zatvori ga ponovno.`
+}
+
+/**
+ * Uputa izvršitelju kad ga revizija blokiranih vraća jer commita još nema (klasa `commit`,
+ * TASK-070). Kaže KAMO commitati — bez toga se isti zadatak vraća u blocked istim putem.
+ */
+export function formatCommitUputa(
+  taskId?: string | null,
+  cfg: GitCommitGateConfig = loadGitCommitGateConfig(),
+): string {
+  const id = String(taskId || 'TASK-####').toUpperCase()
+  const repoi = expandRepos(cfg.repos).map(r => r.replace(process.env.HOME || homedir(), '~'))
+  return `Zadatak je blokirao vratar commita: u gitu nema nijednog commita s ${id}. Rad koji si napravio ne ponavljaj — ` +
+    `commitaj ga u ~/app/<repo> s ID-em zadatka na početku poruke:\n` +
+    `  ${gitCommitCommand(id, 6).replace(/\n\s*/g, ' ')}\n` +
+    `Repozitorij: onaj u kojem je izmjena${repoi.length ? ` (postoje: ${repoi.slice(0, 8).join(', ')})` : ''}; ` +
+    `dokument ili analiza bez svog repozitorija → ${cfg.repoDokumenata}.\n` +
+    `Zatim u result_summary zalijepi izlaz \`git log --oneline -1\` (SHA + ${id}) i završi s REGOC-STATUS: DONE.`
 }
 
 /** Jednoredni zapis za log — isti oblik kao `formatResearchLog`. */
@@ -151,6 +170,12 @@ export interface GitCommitGateConfig {
   verifyWithGit: boolean
   /** Repozitoriji u kojima se traži `TASK-####` u porukama commita. */
   repos: string[]
+  /**
+   * Repozitorij za zadatak kojem je izlaz dokument ili analiza, a nema svoj repozitorij
+   * (korak 4, TASK-070). Bez njega izvršitelj ne zna kamo commitati pa vratar blokira rad
+   * koji je napravljen (TASK-061, TASK-063).
+   */
+  repoDokumenata: string
 }
 
 export const DEFAULT_GIT_COMMIT_GATE_CONFIG: GitCommitGateConfig = {
@@ -165,6 +190,7 @@ export const DEFAULT_GIT_COMMIT_GATE_CONFIG: GitCommitGateConfig = {
    * spremištu. Popis koji se sam održava ne može ostarjeti u tišini.
    */
   repos: ['~/app/*'],
+  repoDokumenata: ZADANI_REPO_DOKUMENATA,
 }
 
 const CONFIG_TTL_MS = 30_000
@@ -203,6 +229,7 @@ export function loadGitCommitGateConfig(force = false): GitCommitGateConfig {
       if (typeof raw?.verifyWithGit === 'boolean') cfg.verifyWithGit = raw.verifyWithGit
       cfg.scopeTags = ocisceniPopis(raw?.scopeTags, cfg.scopeTags)
       cfg.repos = ocisceniPopis(raw?.repos, cfg.repos)
+      if (typeof raw?.repoDokumenata === 'string' && raw.repoDokumenata.trim()) cfg.repoDokumenata = raw.repoDokumenata.trim()
     }
   } catch { /* neispravan JSON → defaulti; vratar nikad ne ruši poziv */ }
   _cfg = cfg

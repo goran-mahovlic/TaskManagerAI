@@ -317,8 +317,8 @@ export function sastaviPodatke(u: {
   for (const d of u.decisions) poKlasi[d.klasa] = (poKlasi[d.klasa] || 0) + 1
 
   const rev = (u.revizija || []).filter(r => r?.taskId && svjez(r))
-  const pusteno = jedinstveni(rev.filter(r => r.nacin === 'live' && r.izvedeno && (r.presuda === 'pusti' || r.presuda === 'otpusti-lanac')).map(r => r.taskId))
-  const zatvoreno = jedinstveni(rev.filter(r => r.nacin === 'live' && r.izvedeno && r.presuda === 'zatvori-deploy').map(r => r.taskId))
+  const pusteno = jedinstveni(rev.filter(r => r.nacin === 'live' && r.izvedeno && (r.presuda === 'pusti' || r.presuda === 'otpusti-lanac' || r.presuda === 'vrati-commit')).map(r => r.taskId))
+  const zatvoreno = jedinstveni(rev.filter(r => r.nacin === 'live' && r.izvedeno && (r.presuda === 'zatvori-deploy' || r.presuda === 'zatvori-commit')).map(r => r.taskId))
   const sjenaBiPustila = jedinstveni(rev.filter(r => r.nacin === 'shadow' && PUSTANJA.includes(r.presuda)).map(r => r.taskId))
 
   const novo: PodaciPregleda['novo'] = []

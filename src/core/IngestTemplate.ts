@@ -27,6 +27,7 @@ import {
   type Obveznost, type WorkflowStep,
 } from './WorkflowTemplate'
 import { RESEARCH_STEP_OUTPUT_SPEC } from './ResearchRagGate'
+import { DEFAULT_GIT_COMMIT_GATE_CONFIG, loadGitCommitGateConfig } from './GitCommitGate'
 import { isRagEnabled } from '../rag/memory-config'
 
 const PAKET_DIR = join(import.meta.dir, '..', '..')
@@ -101,6 +102,10 @@ export interface OpisUlaz {
   pragB?: number
   /** Zadatak koji po prirodi ne ostavlja commit (korak 4). */
   textOnly?: boolean
+  /** Izlaz je dokument/analiza bez svog repozitorija (korak 4, TASK-070) — commit ide u repozitorij dokumenata. */
+  dokument?: boolean
+  /** Repozitorij dokumenata; zadano `git-commit-gate.json` → `repoDokumenata`. */
+  repoDokumenata?: string
   receivedAt?: string
   /** Predlošci iz druge mape (testovi, druga instalacija). */
   templatesDir?: string
@@ -147,6 +152,11 @@ function blokKoraka(ulaz: OpisUlaz): string {
   }).join('\n')
 }
 
+function repoDokumenata(ulaz: OpisUlaz): string {
+  if (ulaz.repoDokumenata) return ulaz.repoDokumenata
+  try { return loadGitCommitGateConfig().repoDokumenata } catch { return DEFAULT_GIT_COMMIT_GATE_CONFIG.repoDokumenata }
+}
+
 function blokGita(ulaz: OpisUlaz): string {
   const taskId = (ulaz.taskId || 'TASK-####').toUpperCase()
   if (ulaz.textOnly) {
@@ -157,6 +167,9 @@ function blokGita(ulaz: OpisUlaz): string {
     'GIT JE OBVEZAN — napredak mora biti durabilan.',
     `  grana:     ${branchName(taskId)}`,
     `  identitet: ${opisGitIdentiteta()}`,
+    ulaz.dokument
+      ? `  repozitorij: ${repoDokumenata(ulaz)} — izlaz je dokument/analiza (korak 4); commitaj ga ondje`
+      : `  repozitorij: repozitorij projekta u ~/app/<repo>; dokument ili analiza bez svog repozitorija → ${repoDokumenata(ulaz)}`,
     '  commit:    POSLIJE SVAKOG KORAKA, poruka počinje ID-em zadatka:',
     gitCommitCommand(taskId, 6).split('\n').map(r => '             ' + r.trim()).join('\n'),
     '',

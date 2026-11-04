@@ -48,6 +48,9 @@ export function isTextOnly(tags?: string[] | null): boolean {
   return tags.some(t => wanted.has(String(t).trim().toLowerCase()))
 }
 
+/** Repozitorij za zadatak-dokument bez svog repozitorija (TASK-070); postavka je `git-commit-gate.json`. */
+export const ZADANI_REPO_DOKUMENATA = '~/app/tijekovi'
+
 export function isChainTask(tags?: string[] | null): boolean {
   if (!Array.isArray(tags)) return false
   return tags.some(t => String(t).trim().toLowerCase() === CHAIN_TAG)
@@ -253,6 +256,10 @@ export interface FirstTaskInput {
   pragB?: number
   /** Je li zadatak proglašen „samo tekst" (korak 4) — tada git nije obvezan. */
   textOnly?: boolean
+  /** Izlaz je dokument/analiza (korak 4, TASK-070) — commit ide u `repoDokumenata`. */
+  dokument?: boolean
+  /** Repozitorij dokumenata (`git-commit-gate.json` → `repoDokumenata`). */
+  repoDokumenata?: string
   /** Vrijeme prijema (ISO); zadano: sada. */
   receivedAt?: string
 }
@@ -298,6 +305,9 @@ export function buildFirstTaskDescription(input: FirstTaskInput): string {
         `GIT JE OBVEZAN (razrada §4, pravilo 15 — napredak mora biti durabilan).`,
         `  grana:    ${branchName(taskId)}`,
         `  identitet: ${GIT_IDENTITY.name} <${GIT_IDENTITY.email}> — NIKAD Co-Authored-By`,
+        input.dokument
+          ? `  repozitorij: ${input.repoDokumenata || ZADANI_REPO_DOKUMENATA} — izlaz je dokument/analiza (korak 4); commitaj ga ondje`
+          : `  repozitorij: repozitorij projekta u ~/app/<repo>; dokument ili analiza bez svog repozitorija → ${input.repoDokumenata || ZADANI_REPO_DOKUMENATA}`,
         `  commit:   POSLIJE SVAKOG KORAKA, poruka počinje ID-em zadatka:`,
         `${gitCommitCommand(taskId, 6).split('\n').map(r => '            ' + r.trim()).join('\n')}`,
         ``,

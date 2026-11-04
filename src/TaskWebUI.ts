@@ -4566,7 +4566,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
       if (p === 'ceka' || p === 'izuzet') return '';
       var sat = _sat(z.zadnjaPresuda.ts);
       var bi = { pusti: 'BI pustio', 'otpusti-lanac': 'BI otpustio lanac', 'popravi-lanac': 'BI popravio lanac',
-        'zatvori-deploy': 'BI zatvorio deploy', covjeku: 'BI predao tebi', goranu: 'BI predao tebi' /* stari naziv u dnevniku izvornog daemona */, razina2: 'BI poslao na razinu 2', strop: 'BI stao (strop)' }[p] || p;
+        'zatvori-deploy': 'BI zatvorio deploy', 'zatvori-commit': 'BI zatvorio uz commit', 'vrati-commit': 'BI vratio izvršitelju (commit)', covjeku: 'BI predao tebi', goranu: 'BI predao tebi' /* stari naziv u dnevniku izvornog daemona */, razina2: 'BI poslao na razinu 2', strop: 'BI stao (strop)' }[p] || p;
       return '<div class="rev-sjena">sjena: ' + esc(bi) + ' u ' + sat + '</div>';
     }
     async function ucitajRevizijuZadatka(task) {

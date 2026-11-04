@@ -229,6 +229,25 @@ export function izgledaNekodno(tekst: string): boolean {
   return ISPORUKA_NEKODNA.test(t) && !TRAG_KODA.test(t)
 }
 
+/** Izlaz je razrada, analiza, plan ili pravilo — tekst, ali s gitom (odluka vlasnika „git uvijek"). */
+const ISPORUKA_ANALIZE = /\b(razrad\w*|analiz\w*|prijedlog\w*|workflow\w*|tijek\w*|proces\w*|plan\w*|specifikacij\w*|pravil\w*|smjernic\w*|odluk\w*|procjen\w*|pregled\w*|dokument\w*|izvje[šs]taj\w*)\b/u
+/** Trag IZMJENE koda — uži od `TRAG_KODA`: razrada procesa smije spominjati testiranje ili API. */
+const TRAG_IZMJENE_KODA = /\b(commit\w*|git|repo\w*|bug\w*|gre[šs]k\w*|ispravi|implementir\w*|funkcij\w*|skript\w*|modul\w*|endpoint\w*|refaktor\w*|migracij\w*|deploy\w*|sql|ugradi|programir\w*)\b|\.(ts|tsx|js|py|sh|json|sql|yaml|yml|toml|c|h|cpp|rs|go)\b/u
+
+/**
+ * Korak 4 (TASK-070): nalog kojem je izlaz dokument ili analiza, a ne izmjena koda. Git ostaje
+ * obvezan, ali dobiva repozitorij dokumenata (`git-commit-gate.json` → `repoDokumenata`) — bez
+ * njega izvršitelj nije znao kamo commitati, pa je vratar blokirao gotov rad (TASK-061, TASK-063).
+ */
+export function izgledaDokument(tekst: string): boolean {
+  const t = String(tekst || '').toLowerCase()
+  if (countFiles(t) > 0) return false
+  return ISPORUKA_ANALIZE.test(t) && !TRAG_IZMJENE_KODA.test(t)
+}
+
+/** Oznaka koraka 4 za zadatak-dokument (TASK-070). */
+export const DOKUMENT_TAG = 'vrsta:dokument'
+
 // ─── Izvršitelj (TASK-5285) ──────────────────────────────────────────────────
 
 export interface OdabirIzvrsitelja {
@@ -391,12 +410,14 @@ export function procijeniIngest(z: IngestZahtjev, cfg: IngestPostavke = loadInge
 
   const uLancu = put.postupak === 'lanac' || put.postupak === 'lanac-uz-potvrdu'
   const samoTekst = isTextOnly(z.tags) || izgledaNekodno(cisto)
+  const dokument = !samoTekst && izgledaDokument(cisto)
   const oznake = [
     'ulaz',
     `izvor:${z.source}`,
     weightTag(ocjena.score),
     ...(uLancu ? [CHAIN_TAG] : []),
     ...(samoTekst ? [TEXT_ONLY_TAG] : []),
+    ...(dokument ? [DOKUMENT_TAG] : []),
     // TASK-5363: chat naloga putuje uz zadatak — `[[SEND_DOC: …]]` iz rezultata ide onamo.
     ...(z.source === 'telegram' && /^-?\d{1,20}$/.test(z.replyTo || '') ? [`chat:${z.replyTo}`] : []),
     ...(z.tags || []),
@@ -413,6 +434,7 @@ export function procijeniIngest(z: IngestZahtjev, cfg: IngestPostavke = loadInge
       projectId,
       pragB: cfg.pragB,
       textOnly: samoTekst,
+      dokument,
       receivedAt: zapis.ts,
     }),
     projectId,
