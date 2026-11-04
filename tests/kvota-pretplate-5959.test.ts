@@ -1,7 +1,7 @@
 /**
  * TASK-5959 — strop po kvoti pretplate umjesto USD + podjela velikih zadataka da stanu u kvotu.
  *
- * Povod (Mac čvor, 4. 11. 2026.): TASK-131 (Manda, 60 priča) radio je 1674 s na Opusu, sesija
+ * Povod (Mac čvor, 4. 11. 2026.): TASK-131 (agent pisac, 60 priča) radio je 1674 s na Opusu, sesija
  * 28 → 100 % → 429. CLI je vratio exit 0, num_turns=0 i total_cost_usd 10,55 (procjena po cjeniku
  * API-ja — čvor je na pretplati, naplate nema). Daemon je to zapisao kao „no-turns” (ulaz odbijen),
  * a revizija blokiranih kao „zadatak je već potrošio 10.55 USD (> 10)” → blok:novac + waiting-for-human.
@@ -77,7 +77,7 @@ const H = 3_600_000
 const D = 24 * H
 const sad = Date.parse('2026-11-04T11:13:43Z')
 const task131 = {
-  id: 'TASK-131', title: 'MUSZG kviz v3 2/6: sadržaj — priče', assignee: 'manda', status: 'blocked',
+  id: 'TASK-131', title: 'MUSZG kviz v3 2/6: sadržaj — priče', assignee: 'pisac', status: 'blocked',
   blockedReason: 'no-turns', tags: [] as string[],
 }
 
@@ -192,30 +192,30 @@ describe('PodjelaKvote — procjena u % kvote sesije', () => {
     expect(jedinicePosla('popravi gumb na ploči')).toBeNull()
   })
 
-  // run_log s Maca (4. 11.): TASK-131 manda 28→100 (zid), TASK-132 grga 0→43.
+  // run_log s Maca (4. 11.): TASK-131 pisac 28→100 (zid), TASK-132 crtac 0→43.
   const runLog = [
-    { ts: '2026-11-04T11:07:01Z', task_id: 'TASK-131', agent: 'manda', outcome: 'blocked', session_percent_prije: 28, session_percent_poslije: 100 },
-    { ts: '2026-11-04T15:27:49Z', task_id: 'TASK-132', agent: 'grga', outcome: 'completed', session_percent_prije: 0, session_percent_poslije: 43 },
-    { ts: '2026-11-04T16:00:00Z', task_id: 'TASK-140', agent: 'manda', outcome: 'completed', session_percent_prije: 50, session_percent_poslije: 40 }, // obnova usred — nije uzorak
-    { ts: '2026-11-04T16:10:00Z', task_id: 'TASK-141', agent: 'manda', outcome: 'completed', session_percent_prije: null, session_percent_poslije: 40 },
+    { ts: '2026-11-04T11:07:01Z', task_id: 'TASK-131', agent: 'pisac', outcome: 'blocked', session_percent_prije: 28, session_percent_poslije: 100 },
+    { ts: '2026-11-04T15:27:49Z', task_id: 'TASK-132', agent: 'crtac', outcome: 'completed', session_percent_prije: 0, session_percent_poslije: 43 },
+    { ts: '2026-11-04T16:00:00Z', task_id: 'TASK-140', agent: 'pisac', outcome: 'completed', session_percent_prije: 50, session_percent_poslije: 40 }, // obnova usred — nije uzorak
+    { ts: '2026-11-04T16:10:00Z', task_id: 'TASK-141', agent: 'pisac', outcome: 'completed', session_percent_prije: null, session_percent_poslije: 40 },
   ]
   const opisi: Record<string, string> = { 'TASK-131': 'oko 60 priča', 'TASK-132': 'ilustracije', 'TASK-140': 'x', 'TASK-141': 'y' }
 
   test('uzorci: pozitivan pomak postotka, zid (100 %) označen kao donja granica, jedinice iz opisa', () => {
     const u = uzorciKvote(runLog, id => opisi[id] ?? null)
     expect(u).toEqual([
-      { agent: 'manda', taskId: 'TASK-131', postotak: 72, zid: true, jedinica: 'priča', jedinica_broj: 60 },
-      { agent: 'grga', taskId: 'TASK-132', postotak: 43, zid: false, jedinica: null, jedinica_broj: null },
+      { agent: 'pisac', taskId: 'TASK-131', postotak: 72, zid: true, jedinica: 'priča', jedinica_broj: 60 },
+      { agent: 'crtac', taskId: 'TASK-132', postotak: 43, zid: false, jedinica: null, jedinica_broj: null },
     ])
   })
   test('procjena po jedinici iz povijesti agenta: 60 priča uz 72 pp/60 (zid) → ≥ 72 %', () => {
-    const p = procijeniKvotu({ agent: 'manda', opis: 'napiši 60 priča', uzorci: uzorciKvote(runLog, id => opisi[id] ?? null) })
+    const p = procijeniKvotu({ agent: 'pisac', opis: 'napiši 60 priča', uzorci: uzorciKvote(runLog, id => opisi[id] ?? null) })
     expect(p.postotak).toBeGreaterThanOrEqual(72)
     expect(p.izvor).toContain('po jedinici')
   })
   test('bez povijesti: zadano po jedinici (2,5 % — mjereno TASK-131) i zadano po spawnu', () => {
-    expect(procijeniKvotu({ agent: 'dora', opis: '60 priča', uzorci: [] }).postotak).toBe(150)
-    expect(procijeniKvotu({ agent: 'dora', opis: 'popravi gumb', uzorci: [] }).postotak).toBe(PODJELA_ZADANO.zadanoPostoPoSpawnu)
+    expect(procijeniKvotu({ agent: 'novi', opis: '60 priča', uzorci: [] }).postotak).toBe(150)
+    expect(procijeniKvotu({ agent: 'novi', opis: 'popravi gumb', uzorci: [] }).postotak).toBe(PODJELA_ZADANO.zadanoPostoPoSpawnu)
   })
   test('plan: 150 % uz prag 50 % → 3 dijela po 20 priča; ispod praga → bez podjele', () => {
     expect(planPodjele({ postotak: 150, pragPosto: 50, jedinice: { broj: 60, jedinica: 'priča' } })).toEqual({
@@ -237,7 +237,7 @@ describe('PodjelaKvote — procjena u % kvote sesije', () => {
 describe('PodjelaKvote — podjela u bazi (lanac u OBA smjera) i postavka uživo', () => {
   test('podijeliZadatak: roditelj = dio 1, ostali čekaju redom; blocks/blockedBy u bazi oba smjera', () => {
     const tm = novaBaza()
-    const t = tm.createTask({ title: 'MUSZG: 60 priča', description: 'napiši 60 priča', assignee: 'manda', createdBy: 'Upravitelj', priority: 2 } as any)
+    const t = tm.createTask({ title: 'MUSZG: 60 priča', description: 'napiši 60 priča', assignee: 'pisac', createdBy: 'Upravitelj', priority: 2 } as any)
     const r = podijeliZadatak(tm, t.id, { dijelova: 3, velicine: [20, 20, 20], jedinica: 'priča' }, { procjenaPosto: 150, pragPosto: 50 })
     expect(r.dijelovi.length).toBe(3)
     const [d1, d2, d3] = r.dijelovi.map(id => tm.getTask(id)!)
@@ -254,7 +254,7 @@ describe('PodjelaKvote — podjela u bazi (lanac u OBA smjera) i postavka uživo
   })
   test('prosiriBlockedBy: korak koji čeka podijeljeni zadatak čeka SVE njegove dijelove', () => {
     const tm = novaBaza()
-    const t = tm.createTask({ title: 'X', description: '60 priča', assignee: 'manda', createdBy: 'Upravitelj', priority: 2 } as any)
+    const t = tm.createTask({ title: 'X', description: '60 priča', assignee: 'pisac', createdBy: 'Upravitelj', priority: 2 } as any)
     const r = podijeliZadatak(tm, t.id, { dijelova: 3, velicine: [20, 20, 20], jedinica: 'priča' }, { procjenaPosto: 150, pragPosto: 50 })
     expect(prosiriBlockedBy(tm, [t.id, 'TASK-7']).sort()).toEqual([...r.dijelovi, 'TASK-7'].sort())
   })
@@ -289,7 +289,7 @@ describe('POST /api/tasks — podjela po kvoti na pravoj ploči', () => {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tijelo),
   }).then(async r => ({ status: r.status, j: await r.json() as any }))
   const get = (p: Posluzitelj, id: string) => fetch(`${p.url}/api/tasks/${id}`).then(r => r.json() as any)
-  const zadatak = { title: 'MUSZG kviz: priče', description: 'Napiši oko 60 priča „Sportski trenutak” s izvorima.', assignee: 'manda', createdBy: 'Upravitelj', priority: 2 }
+  const zadatak = { title: 'MUSZG kviz: priče', description: 'Napiši oko 60 priča „Sportski trenutak” s izvorima.', assignee: 'pisac', createdBy: 'Upravitelj', priority: 2 }
 
   test('pretplata: 60 priča (≈150 % > 50 %) → 3 dijela redom, blocks/blockedBy u oba smjera', async () => {
     const { status, j } = await post(pretplata!, zadatak)
@@ -301,7 +301,7 @@ describe('POST /api/tasks — podjela po kvoti na pravoj ploči', () => {
     expect(a.blocks).toContain(b.id); expect(b.blocks).toContain(c.id)
     expect(a.status).toBe('pending'); expect(b.status).toBe('blocked')
     // Sljedeći korak lanca koji čeka samo izvorni ID čeka sve dijelove.
-    const k = await post(pretplata!, { title: 'provjera priča', description: 'pregledaj priče', assignee: 'potjeh', createdBy: 'Upravitelj', priority: 2, blockedBy: [a.id] })
+    const k = await post(pretplata!, { title: 'provjera priča', description: 'pregledaj priče', assignee: 'provjera', createdBy: 'Upravitelj', priority: 2, blockedBy: [a.id] })
     expect(k.j.blockedBy.sort()).toEqual([a.id, b.id, c.id].sort())
     expect((await get(pretplata!, c.id)).blocks).toContain(k.j.id)
   })

@@ -3,7 +3,7 @@
  * (TASK-5959, nalog vlasnika 4. 11. 2026.: „zadaci se moraju, ako je predviđeno da će biti veći,
  * podijeliti u više zadataka, tako će se svaki odraditi unutar kvote”).
  *
- * Povod: TASK-131 (Manda, 60 priča) potrošio je sesiju 28 → 100 % za 28 min i pao na 429 bez commita.
+ * Povod: TASK-131 (60 priča) potrošio je sesiju 28 → 100 % za 28 min i pao na 429 bez commita.
  * Ručno je podijeljen na 3 × 20 priča koji idu redom. Ovo je isto, strojno, na ulazu ploče.
  *
  * PROCJENA (`procijeniKvotu`), redom:
@@ -46,7 +46,7 @@ export const PODJELA_ZADANO = Object.freeze({
   kvotaPoZadatkuPosto: 50,
   /** Mjereno TASK-131 (4. 11. 2026.): ≥ 72 pp za < 60 priča → ~2,5 % po jedinici. */
   zadanoPostoPoJedinici: 2.5,
-  /** Bez povijesti: tipičan spawn (TASK-132 grga 0 → 43 %). */
+  /** Bez povijesti: tipičan spawn (TASK-132: 0 → 43 %). */
   zadanoPostoPoSpawnu: 30,
   maxDijelova: 6,
   minUzoraka: 3,
