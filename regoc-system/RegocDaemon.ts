@@ -287,6 +287,7 @@ import { cpuVrijeme as platformaCpuVrijeme, odvojeno, procesi as platformaProces
 import { homedir } from 'os'
 import { okolina, ollamaUrl, chromaUrl } from './lib/okolina-sustava' // TASK-5700 (K3a)
 import { procitajTajnuSpremista } from './lib/spremiste-tajni' // TASK-5705
+import { odrediNacinNaplate, type NacinNaplate } from './NacinNaplate' // TASK-5959
 import { agyArgumentiSpawna, agyOkolinaSpawna } from './lib/antigravity-spawn' // TASK-5738
 // TASK-5323 (prijenos s node-A, ADR-0004 §13.8): RAG prekidač po čvoru (TASK-5273, memory-config
 // rag.enabled) i izlazni kanal TaskManagerAI paketa (TASK-5285). Na glavnom oboje bez učinka.
@@ -4092,12 +4093,15 @@ function spawnAgentOnDemand(
         const { classifySpawnOutcome } = await import('./HookBlockGuard')
         // `num_turns` iz omotnice: 0 = CLI nije napravio nijedan modelski korak → blokada,
         // iako exit kod i `subtype` izgledaju kao uspjeh.
-        const outcome = classifySpawnOutcome(exitCode, resultText, stderr, { numTurns: envelope.numTurns })
+        // TASK-5959: uz postotak sesije poslije spawna — 100 % uz nedovršen rad je prekid kvote (429), ne „no-turns”.
+        const outcome = classifySpawnOutcome(exitCode, resultText, stderr, { numTurns: envelope.numTurns, sessionPercentAfter })
 
         if (outcome.kind === 'blocked') {
           runOutcome = 'blocked'
           const blk = outcome.block
-          log(`⛔ Agent ${agentId} zaustavljen na ULAZU (${blk.code}, hook=${blk.hookEvent}) — task ${taskId || 'N/A'} NIJE odrađen: ${blk.reason}`)
+          log(blk.code === 'kvota-429'
+            ? `⏳ Agent ${agentId} prekinut — ${blk.reason} — task ${taskId || 'N/A'} nije dovršen`
+            : `⛔ Agent ${agentId} zaustavljen na ULAZU (${blk.code}, hook=${blk.hookEvent}) — task ${taskId || 'N/A'} NIJE odrađen: ${blk.reason}`)
 
           // Backoff se NE resetira (spawn nije uspio). Session-budget blokada traje do
           // resetiranja sesije, pa bi bez backoffa daemon mlatio istu blokadu u petlji.
@@ -4112,9 +4116,30 @@ function spawnAgentOnDemand(
           bt.backoffUntil = Date.now() + jitteredBackoff(bt.count)
           agentFailureTracker.set(agentId, bt)
 
+          // TASK-5959: prekid kvote usred rada je prolazan — bilješka s pravim uzrokom, pa povrat
+          // in_progress → pending (`/reclaim`, jedini legalan put). Red autonomije ga ne pušta dok je
+          // kvota iznad praga; QuotaWakeup na obnovi prisili svježe mjerenje. Padne li povrat → stari
+          // PUT blocked s prolaznim `kvota-429` (revizija ga pušta kad uzrok nestane).
+          let vracenUPending = false
+          if (taskId && outcome.povratUPending) {
+            try {
+              await fetch(`${TASK_MANAGER_API}/${taskId}`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ progressNotes: (outcome.taskUpdate as any)?.progressNotes || [] }),
+              })
+              const r = await fetch(`${TASK_MANAGER_API}/${taskId}/reclaim`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ from: 'in_progress', by: 'kvota-429', reason: outcome.povratUPending.reason }),
+              })
+              vracenUPending = r.ok
+              log(r.ok ? `⏳ ${taskId} → pending: ${outcome.povratUPending.reason} — čeka obnovu kvote`
+                : `⚠️ ${taskId}: povrat u pending pao (HTTP ${r.status}) — ide blocked/kvota-429`)
+            } catch (e) { log(`⚠️ ${taskId}: povrat u pending pao (${e}) — ide blocked/kvota-429`) }
+          }
+
           // Pravilo #8: blokada = BLOCKED (+ strojni blocked_reason), nikad DONE.
           // Poruka blokade ide u progress_notes kao trag, NIKAD u result_summary.
-          if (taskId) {
+          if (taskId && !vracenUPending) {
             try {
               await fetch(`${TASK_MANAGER_API}/${taskId}`, {
                 method: 'PUT',
@@ -4126,8 +4151,9 @@ function spawnAgentOnDemand(
 
           // Notifikacija nosi SAMO kratak razlog — CLI uz blokadu vraća cijeli prompt,
           // a njegovo prosljeđivanje je vektor echo-petlje (usp. DispatchGuard).
-          sendResponse(db, fromAgent,
-            `⛔ **${agentName}** — zadatak${taskId ? ` ${taskId}` : ''} nije ni započet: ${blk.reason}`, 4, origin)
+          sendResponse(db, fromAgent, blk.code === 'kvota-429'
+            ? `⏳ **${agentName}** — zadatak${taskId ? ` ${taskId}` : ''} prekinut: ${blk.reason}; ${vracenUPending ? 'vraćen u pending, čeka obnovu kvote' : 'blokiran (kvota-429), revizija ga pušta kad se kvota obnovi'}`
+            : `⛔ **${agentName}** — zadatak${taskId ? ` ${taskId}` : ''} nije ni započet: ${blk.reason}`, 4, origin)
 
           logEvent(db, 'agent_task_blocked', agentId, `Task ${taskId}: ${blk.code} (hook=${blk.hookEvent})`)
           db.close()
@@ -4653,10 +4679,11 @@ function spawnAgentOnDemand(
             envelope: runEnvelope,
             sessionPercentBefore,
             sessionPercentAfter,
+            naplata: target.provider === 'anthropic' || target.provider === 'claude' ? nacinNaplateCvora() : undefined,
             note: telemetryNote,
           })
           const t = entry.tokens
-          log(`📊 ${agentId} ${taskId || 'bez-zadatka'} ${entry.outcome} — izlaz ${t.out}, ulaz ${t.in}, cache R ${t.cache_r}/W ${t.cache_w}, ${entry.cost_usd.toFixed(4)} USD (${entry.cost_source}), ${entry.duration_s}s`)
+          log(`📊 ${agentId} ${taskId || 'bez-zadatka'} ${entry.outcome} — izlaz ${t.out}, ulaz ${t.in}, cache R ${t.cache_r}/W ${t.cache_w}, ${nacinNaplateCvora() === 'pretplata' ? `${entry.cost_usd.toFixed(4)} USD ekv. API (pretplata, bez naplate; ${entry.cost_source})` : `${entry.cost_usd.toFixed(4)} USD (${entry.cost_source})`}, ${entry.duration_s}s`)
           // TASK-5159: trajni redak tijeka posla (vještine i alati iz transkripta) — run_log je
           // upravo zapisan, pa ga `--task` nalazi. U pozadini: ne smije usporiti oslobađanje slota.
           if (taskId) zapisiTijekPoslaUPozadini(taskId)
@@ -6483,6 +6510,18 @@ async function watchdogInProgress(db: Database): Promise<void> {
  * Puštanje = `POST /reclaim {from:'blocked'}` → `pending`; spawn ostaje redu autonomije (vrata, strop,
  * kočnica). Nikad `cancelled`. Pravila su u StaleWatchdog.ts (isti modul čita izvještaj i ploča).
  */
+/**
+ * TASK-5959: način naplate čvora — pretplata (OAuth) ili API ključ. Postavka `blocked.nacinNaplate`
+ * u config/stale-watchdog.json (čita se svaki put, uživo); `auto` gleda token pretplate i mjerilo kvote.
+ */
+function nacinNaplateCvora(postavka?: unknown): NacinNaplate {
+  let p = postavka
+  if (p === undefined) { try { p = loadBlockedReviewConfig().nacinNaplate } catch { p = 'auto' } }
+  let postotak: number | null = null
+  try { postotak = readSessionUsage()?.sessionPercent ?? null } catch { /* bez mjerila */ }
+  return odrediNacinNaplate({ postavka: p, env: process.env, tajna: procitajTajnuSpremista, postotakSesije: postotak }).nacin
+}
+
 async function revidirajBlokirane(db: Database, now: number): Promise<void> {
   const nacin = nacinRevizije(n => isEnabled(n))
   if (nacin === 'off') return
@@ -6516,12 +6555,13 @@ async function revidirajBlokirane(db: Database, now: number): Promise<void> {
   const rdb = new Database(TASKS_DB_PATH, { readonly: true })
   let decisions: BlockedDecision[]
   try {
+    const naplata = nacinNaplateCvora(config.nacinNaplate)
     const ulaz = makeBlockedReviewLookup(rdb as any, {
-      now, config, uzrok, deploy: provjeriDeployServisa,
+      now, config, uzrok, deploy: provjeriDeployServisa, naplata,
       // Kritičar se ne pušta dok P0a (popravci kritičara) nije u pogonu — dizajn §5.2.
       kriticarSpreman: isEnabled('revizijaBlokiranihKriticar', false) && isEnabled('criticRepairLoopLive', false),
     })
-    decisions = evaluateBlockedTasks(tasks || [], { now, config, ulaz, budzet: procitajBudzet(now) })
+    decisions = evaluateBlockedTasks(tasks || [], { now, config, ulaz, budzet: procitajBudzet(now), naplata })
   } finally { rdb.close() }
 
   const broj: Record<string, number> = {}

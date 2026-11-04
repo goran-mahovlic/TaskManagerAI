@@ -51,8 +51,12 @@ import { reloadFlags, putanjaZnacajki } from './core/FeatureFlags'
 import {
   BLOK_KLASE, UVIJEK_COVJEKU, klasaIzOznaka, klasificirajBlokadu, withBlokTag, nacinRevizije, jeBlokKlasa,
   loadBlockedReviewConfig, pregledBlokiranih, zadnjePresude, povijestPresuda, procitajBudzet,
-  makeBlockedReviewLookup,
+  makeBlockedReviewLookup, putanjaRunLoga,
 } from './core/RevizijaBlokiranih'
+// TASK-5959: način naplate (pretplata ≠ USD strop) i podjela velikih zadataka po kvoti sesije.
+import { odrediNacinNaplate, type NacinNaplate } from './core/NacinNaplate'
+import { citajRunLog, uzorciKvote, procijeniKvotu, planPodjele, podijeliZadatak, prosiriBlockedBy, OZNAKA_PODJELE } from './core/PodjelaKvote'
+import { SESSION_USAGE_CACHE_FILE, parseCacheFile } from './SessionUsage'
 import {
   procitajToken, pozivateljZatvaranja, odlukaZatvaranja, tijelo202, zapisiZahtjev, OZNAKA_CEKA,
   ovlastPovrata, zapisiPovrat,
@@ -4509,7 +4513,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         nac.title = 'Klase uživo: ' + ((d.klaseUzivo || []).join(', ') || '—');
         var pr = d.proracun || {};
         document.getElementById('blokirani-proracun').textContent = 'danas pušteno ' + (pr.danasBroj || 0)
-          + ' · ' + (pr.danasUsd || 0).toFixed(2) + ' / ' + (pr.maxUsdDnevno || 0) + ' USD';
+          + ' · ' + (pr.danasUsd || 0).toFixed(2) + (pr.naplata === 'pretplata' ? ' USD ekv. API (pretplata — mjerilo je kvota, USD ne odlučuje)' : ' / ' + (pr.maxUsdDnevno || 0) + ' USD');
         var klase = Object.entries(d.poKlasi || {}).filter(function (e) { return e[1] > 0; });
         document.getElementById('blokirani-klase').innerHTML = klase.map(function (e) {
           return '<span data-rev-klasa="' + e[0] + '">' + esc(REV_KLASA_NAZIV[e[0]] || e[0]) + ' ' + e[1] + '</span>';
@@ -13355,6 +13359,68 @@ function upozorenjaZaZadatak(zadatak: {
   return out
 }
 
+// ─── TASK-5959: kvota pretplate umjesto USD-a ────────────────────────────────────
+/** Način naplate čvora — ista pravila kao daemon (postavka `blocked.nacinNaplate`, token, mjerilo kvote). */
+function nacinNaplatePloce(): NacinNaplate {
+  let postavka: unknown = 'auto'
+  try { postavka = loadBlockedReviewConfig().nacinNaplate } catch { /* zadano */ }
+  let postotak: number | null = null
+  try { postotak = parseCacheFile(readFileSync(SESSION_USAGE_CACHE_FILE, 'utf-8'))?.entry.session_percent ?? null } catch { /* bez mjerila */ }
+  return odrediNacinNaplate({ postavka, env: process.env, tajna: (ime: string) => { try { return procitajTajnu(ime) } catch { return null } }, postotakSesije: postotak }).nacin
+}
+
+/**
+ * Podjela po kvoti na ulazu ploče (Upravitelj, razgovor, agenti — svi stvaraju kroz POST /api/tasks).
+ * Samo na pretplati, samo za zadatak agenta, nikad za dio podjele ni za korak tijeka rada.
+ * Nikad ne baca: podjela je pomoć, ne vrata — zadatak je već stvoren.
+ */
+function mozdaPodijeliPoKvoti(task: any, o: { dopusti: boolean; createdBy: string }) {
+  try {
+    if (!o.dopusti || ['podjela-kvote', 'workflow-materializer'].includes(o.createdBy)) return null
+    const agent = String(task?.assignee || '').toLowerCase()
+    if (!agent || agent === 'user' || agent === 'regoc') return null
+    if ((task.tags || []).some((t: string) => t === OZNAKA_PODJELE || /^podjela:/.test(t))) return null
+    const post = taskManager.getPodjelaKvoteSetting()
+    if (!post.ukljuceno) return null
+    const naplata = nacinNaplatePloce()
+    if (naplata !== 'pretplata') return null
+    const putanje = [putanjaRunLoga(), process.env.TM_SUSTAV_DIR ? join(process.env.TM_SUSTAV_DIR, 'data', 'run_log.jsonl') : '']
+    const uzorci = uzorciKvote(citajRunLog(putanje.filter(Boolean)), id => taskManager.getTask(id)?.description ?? null)
+    const p = procijeniKvotu({ agent, opis: `${task.title || ''}\n${task.description || ''}`, uzorci })
+    const plan = planPodjele({ postotak: p.postotak, pragPosto: post.kvotaPoZadatkuPosto, jedinice: p.jedinice })
+    if (!plan) return null
+    const r = podijeliZadatak(taskManager as any, task.id, plan, { procjenaPosto: p.postotak, pragPosto: post.kvotaPoZadatkuPosto, izvor: p.izvor })
+    console.log(`[TaskWebUI] TASK-5959 podjela po kvoti ${task.id}: procjena ${p.postotak} % > ${post.kvotaPoZadatkuPosto} % → ${r.dijelovi.join(' → ')} (${p.izvor})`)
+    return { dijelovi: r.dijelovi, procjenaPosto: p.postotak, pragPosto: post.kvotaPoZadatkuPosto, izvor: p.izvor,
+      napomena: `Zadatak je razložen na ${r.dijelovi.length} dijelova koji idu redom; sljedeći korak lanca neka čeka zadnji dio (${r.dijelovi[r.dijelovi.length - 1]}) — blockedBy na bilo koji dio ploča proširi na sve.` }
+  } catch (e: any) {
+    console.warn(`[TaskWebUI] TASK-5959 podjela po kvoti ${task?.id} preskočena: ${e?.message || e}`)
+    return null
+  }
+}
+
+function handlePodjelaKvoteGet(): Response {
+  return new Response(JSON.stringify({ ...taskManager.getPodjelaKvoteSetting(), naplata: nacinNaplatePloce() }), { headers: { 'Content-Type': 'application/json' } })
+}
+
+async function handlePodjelaKvotePut(req: Request): Promise<Response> {
+  let body: any
+  try { body = await req.json() } catch {
+    return new Response(JSON.stringify({ error: 'Neispravno JSON tijelo' }), { status: 400, headers: { 'Content-Type': 'application/json' } })
+  }
+  const by = typeof body?.by === 'string' && body.by.trim() ? body.by.trim() : 'config'
+  try {
+    const z: any = {}
+    if (body?.ukljuceno !== undefined) z.ukljuceno = body.ukljuceno
+    if (body?.kvotaPoZadatkuPosto !== undefined) z.kvotaPoZadatkuPosto = body.kvotaPoZadatkuPosto
+    const nove = taskManager.setPodjelaKvoteSetting(z, by, 'api')
+    console.log(`[API] podjela po kvoti: ${JSON.stringify(nove)} (${by})`)
+    return new Response(JSON.stringify({ ...nove, naplata: nacinNaplatePloce() }), { headers: { 'Content-Type': 'application/json' } })
+  } catch (e: any) {
+    return new Response(JSON.stringify({ error: String(e?.message || e) }), { status: 400, headers: { 'Content-Type': 'application/json' } })
+  }
+}
+
 async function handleCreateTask(req: Request): Promise<Response> {
   // Izvan try-a: catch mora znati što je progutano da se trag ne izgubi na iznimci.
   let createFields: { normalized: Record<string, unknown>; unknown: string[]; conflicts: string[] } | null = null
@@ -13506,7 +13572,8 @@ async function handleCreateTask(req: Request): Promise<Response> {
       description: validatedData.description,
       priority: validatedData.priority,
       assignee: validatedData.assignee,
-      blockedBy: validatedData.blockedBy,
+      // TASK-5959: korak koji čeka podijeljeni zadatak čeka SVE njegove dijelove, ne samo prvi.
+      blockedBy: validatedData.blockedBy?.length ? prosiriBlockedBy(taskManager as any, validatedData.blockedBy) : validatedData.blockedBy,
       tags: validatedData.tags,
       projectId: projectGate.projectId,
       // Stvaratelj se dosad tvrdo upisivao kao 'user' i tko god ga je poslao — nestao je.
@@ -13515,7 +13582,7 @@ async function handleCreateTask(req: Request): Promise<Response> {
       createdBy,
     }
 
-    const task = taskManager.createTask(input)
+    let task = taskManager.createTask(input)
 
     // Mjesto u pomičnom prozoru troši SAMO zadatak koji je stvarno nastao (TASK-4628):
     // odbijenica drugih vrata ne smije pojesti kvotu poštenom pošiljatelju.
@@ -13611,6 +13678,11 @@ async function handleCreateTask(req: Request): Promise<Response> {
     })
     if (wfOdluka) console.log(`[TaskWebUI] ${formatOdlukaLog(wfOdluka)}`)
 
+    // TASK-5959: zadatak procijenjen veći od udjela kvote po zadatku razlaže se na dijelove koji idu redom.
+    // Tijelo smije reći `podjelaKvote:false` (npr. zadatak je već dio ručne podjele).
+    const podjela = mozdaPodijeliPoKvoti(task, { dopusti: (body as any)?.podjelaKvote !== false, createdBy })
+    if (podjela) task = taskManager.getTask(task.id) || task
+
     // Broadcast to WebSocket clients
     const message = JSON.stringify({ type: 'task_created', task })
     wsClients.forEach(client => {
@@ -13624,7 +13696,7 @@ async function handleCreateTask(req: Request): Promise<Response> {
     if (projectGate.warning) warnings.project = projectGate.warning
 
     return new Response(JSON.stringify(
-      Object.keys(warnings).length > 0 ? { ...task, warnings } : task
+      { ...task, ...(Object.keys(warnings).length > 0 ? { warnings } : {}), ...(podjela ? { podjela } : {}) }
     ), {
       status: 201,
       headers: { 'Content-Type': 'application/json' }
@@ -15828,10 +15900,11 @@ function handleBlokiraniRevizija(): Response {
     // QA-5205 N1: skupina iz presude decideBlockedTask nad ISTIM ulazima kao daemon (izuzeća, starost,
     // arhiva, roditelji lanca, troškovi). Okolinu i StaleCodeCheck ploča ne mjeri — oni mijenjaju samo
     // „čeka” ↔ „pušta”, a to je ista skupina.
+    const naplata = nacinNaplatePloce()
     const p = revDb(db => pregledBlokiranih(tasks, {
       now, config: cfg, nacin: revizijaNacin(), ulazak: id => ulazak.get(id) ?? null,
-      zadnja: zadnjePresude(), budzet: procitajBudzet(now),
-      ulaz: makeBlockedReviewLookup(db as any, { now, config: cfg, uzrok: { ok: false, razlog: 'ploča ne mjeri okolinu' } }),
+      zadnja: zadnjePresude(), budzet: procitajBudzet(now), naplata,
+      ulaz: makeBlockedReviewLookup(db as any, { now, config: cfg, uzrok: { ok: false, razlog: 'ploča ne mjeri okolinu' }, naplata }),
     }))
     return new Response(JSON.stringify(p), { headers: { 'Content-Type': 'application/json' } })
   } catch (error) {
@@ -18327,6 +18400,8 @@ async function obradiZahtjev(req: Request): Promise<Response | undefined> {
     if (url.pathname === '/api/config/concurrency' && req.method === 'GET') return handleConcurrencyGet()
     if (url.pathname === '/api/config/concurrency' && req.method === 'PUT') return handleConcurrencyPut(req)
     if (url.pathname === '/api/config/autonomy' && req.method === 'GET') return handleAutonomyGet()
+    if (url.pathname === '/api/config/podjela-kvote' && req.method === 'GET') return handlePodjelaKvoteGet()
+    if (url.pathname === '/api/config/podjela-kvote' && req.method === 'PUT') return handlePodjelaKvotePut(req)
     if (url.pathname === '/api/config/autonomy' && req.method === 'PUT') return handleAutonomyPut(req)
     { const m = /^\/api\/config\/skupina\/([a-z0-9-]+)$/.exec(url.pathname); if (m && req.method === 'PUT') return handleSkupinaPut(m[1]!, req) }
     if (url.pathname === '/api/config/raspored' && req.method === 'GET') return handleRasporedGet()

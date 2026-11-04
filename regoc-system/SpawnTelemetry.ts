@@ -374,6 +374,8 @@ export interface RunLogEntry {
   provider: string
   /** Marker izvora retka — `run_tokens.py --jsonl-out` piše u istu datoteku svoj oblik. */
   source: 'regoc-spawn'
+  /** TASK-5959: `pretplata` = `cost_usd` je ekvivalent API-ja (bez naplate); `kljuc` = stvarni trošak. */
+  naplata?: 'pretplata' | 'kljuc'
   note?: string
 }
 
@@ -390,6 +392,7 @@ export interface RecordSpawnInput {
   envelope: SpawnEnvelope
   sessionPercentBefore: number | null
   sessionPercentAfter: number | null
+  naplata?: 'pretplata' | 'kljuc'
   note?: string
 }
 
@@ -405,6 +408,7 @@ export interface RecordSpawnDeps {
     cacheWriteTokens: number
     sessionId: string | null
     costUsd?: number
+    naplata?: 'pretplata' | 'kljuc'
   }) => void
   now?: () => number
 }
@@ -466,6 +470,7 @@ export function buildRunLogEntry(input: RecordSpawnInput, nowMs: number = Date.n
     telemetry: env.parsed ? 'json' : 'fallback',
     provider: input.provider,
     source: 'regoc-spawn',
+    ...(input.naplata ? { naplata: input.naplata } : {}),
     ...(input.note || env.parseNote ? { note: input.note || env.parseNote! } : {}),
   }
 }
@@ -500,6 +505,7 @@ export function recordSpawn(input: RecordSpawnInput, deps: RecordSpawnDeps = {})
         cacheWriteTokens: entry.tokens.cache_w,
         sessionId: entry.session_id,
         costUsd: entry.cost_source === 'cli' ? entry.cost_usd : undefined,
+        ...(input.naplata ? { naplata: input.naplata } : {}),
       })
     } catch { /* baza smije biti zaključana; run_log je već zapisan */ }
   }

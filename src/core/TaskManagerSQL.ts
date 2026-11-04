@@ -12,6 +12,7 @@
  */
 
 import { ensureInstructionsSchema, addInstruction, listInstructions, claimUndelivered, instructionCounts, instructionSummary, type InstructionRow } from './TaskInstructions';
+import { getPodjelaPostavke, setPodjelaPostavke, type PodjelaPostavke } from './PodjelaKvote';
 import Database, { type Statement } from "bun:sqlite";
 import { TaskIdAllocator } from "./TaskIdAllocator";
 import { seedConcurrency, getConcurrency, setConcurrency, concurrencyHistory, CONCURRENCY_KEY, CONCURRENCY_ENV } from "./ConcurrencySetting";
@@ -635,6 +636,10 @@ export class TaskManagerSQL {
   getAutonomySetting() { return getAutonomyThresholds(this.db); }
   setAutonomySetting(input: Partial<AutonomyThresholds>, by: string, source = 'api') { return setAutonomyThresholds(this.db, input, by, source); }
   getAutonomyHistory(limit = 20) { return autonomyThresholdsHistory(this.db, limit); }
+
+  // TASK-5959: podjela velikih zadataka po kvoti (settings: podjela.*, audit u settings_history).
+  getPodjelaKvoteSetting() { return getPodjelaPostavke(this.db); }
+  setPodjelaKvoteSetting(z: Partial<PodjelaPostavke>, by: string, source = 'api') { return setPodjelaPostavke(this.db, z, by, source); }
 
   // TASK-5170: raspored Config stranice (settings: config.raspored, audit u settings_history).
   getRasporedSetting() { return getRaspored(this.db); }

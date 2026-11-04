@@ -18,6 +18,7 @@
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { konfigPutanja, TM_DATA } from './paths'
+import { oznakaUsd, postavkaNaplate, type NacinNaplate, type PostavkaNaplate } from './NacinNaplate'
 
 /** Postavke revizije (odjeljak `blocked`) i izuzeća watchdoga (vrh datoteke). */
 export function putanjaKonfiguracijeRevizije(): string {
@@ -258,7 +259,7 @@ function klasaIzRazloga(r: string): { klasa: BlokKlasa; izvor: string } | null {
   if (!reason) return null
   const kod = KOD_KLASE.exec(reason)
   if (kod) return { klasa: kod[1]!.toLowerCase() as BlokKlasa, izvor: `strojni kod ${kod[1]}` }
-  if (/^(no-turns|session-budget|hook-block)/i.test(reason)) return { klasa: 'prolazno', izvor: `HookBlockGuard ${reason.split(/[\s:]/)[0]}` }
+  if (/^(no-turns|session-budget|hook-block|kvota-429)/i.test(reason)) return { klasa: 'prolazno', izvor: `HookBlockGuard ${reason.split(/[\s:]/)[0]}` }
   if (/spawn prekinut/i.test(reason)) return { klasa: 'prolazno', izvor: 'Spawn prekinut (FailRequeue)' }
   if (/zombie-recovery/i.test(reason)) return { klasa: 'prolazno', izvor: 'Zombie-recovery' }
   if (/siro(č|c)e\s*×\s*3/i.test(reason)) return { klasa: 'prolazno', izvor: 'siroče ×3' }
@@ -348,6 +349,11 @@ export interface BlockedReviewConfig {
   jeftiniAgenti: string[]
   /** true = rizik je klasa koja preteže nad svime (dizajn §6.2 doslovno); false = brana pri puštanju. */
   rizikPretezeUvijek: boolean
+  /**
+   * TASK-5959: `auto` (zadano) | `pretplata` | `kljuc`. Na pretplati USD iz CLI-ja je ekvivalent
+   * API-ja, ne naplata — novčana vrata revizije ga ne gledaju, mjerilo je kvota (vrata autonomije).
+   */
+  nacinNaplate: PostavkaNaplate
 }
 
 export const DEFAULT_BLOCKED_REVIEW_CONFIG: BlockedReviewConfig = {
@@ -370,6 +376,7 @@ export const DEFAULT_BLOCKED_REVIEW_CONFIG: BlockedReviewConfig = {
   izuzetiNositelji: ['user'],
   jeftiniAgenti: [],
   rizikPretezeUvijek: false,
+  nacinNaplate: 'auto',
 }
 
 /**
@@ -414,6 +421,7 @@ export function loadBlockedReviewConfig(path: string = putanjaKonfiguracijeReviz
     izuzetiNositelji: izuzeti,
     jeftiniAgenti: asStringArray(raw.jeftiniAgenti, d.jeftiniAgenti),
     rizikPretezeUvijek: raw.rizikPretezeUvijek === true,
+    nacinNaplate: postavkaNaplate(raw.nacinNaplate),
   }
 }
 
@@ -494,6 +502,8 @@ export interface BlockedReviewInput {
   rjesenoDrugdje: string | null
   procjenaUsd: number
   ukupnoUsd: number
+  /** TASK-5959: `pretplata` = USD je ekvivalent API-ja i ne odlučuje; bez podatka = `kljuc` (stari put). */
+  naplata?: NacinNaplate
   lanac?: RoditeljLanca[]
   deploy?: DeployProvjera
   /** P0a (popravci kritičara) u pogonu i `criticRepairLoopLive` — tek tada kritičar ide dalje. */
@@ -512,6 +522,7 @@ export interface BlockedDecision {
   ulazakMs: number
   sljedecaRevizijaMs: number | null
   procjenaUsd: number
+  naplata?: NacinNaplate
   /** Nove oznake kad presuda nešto mijenja (puštanje, čovjeku, strop); inače undefined. */
   oznake?: string[]
   /** Roditelji kojima nedostaje `blocks` (popravi-lanac). */
@@ -529,7 +540,7 @@ export function decideBlockedTask(task: BlockedTask, u: BlockedReviewInput): Blo
   const sljedeca = sljedecaRevizijaMs(klasa, redrive, u.ulazakMs, cfg, { taskId: task.id, now: u.now })
   const base = {
     taskId: task.id, title: task.title || '', assignee, klasa, izvor, redrive,
-    ulazakMs: u.ulazakMs, sljedecaRevizijaMs: sljedeca, procjenaUsd: u.procjenaUsd,
+    ulazakMs: u.ulazakMs, sljedecaRevizijaMs: sljedeca, procjenaUsd: u.procjenaUsd, naplata: u.naplata,
   }
   const odl = (presuda: BlockedVerdict, razlog: string, extra: Partial<BlockedDecision> = {}): BlockedDecision =>
     ({ ...base, presuda, razlog, ...extra })
@@ -596,12 +607,15 @@ export function decideBlockedTask(task: BlockedTask, u: BlockedReviewInput): Blo
   if (u.rjesenoDrugdje) return odl('razina2', `kandidat „riješeno drugdje”: ${u.rjesenoDrugdje} (completed) spominje ovaj zadatak`)
   if (ASSIGNEE_BEZ_AGENTA.includes(assignee)) return odl('razina2', `assignee '${assignee || '—'}' nije agent koji se može pustiti`)
   if (redrive >= cfg.maxRedrive) return covjeku('covjek', `${redrive}/${cfg.maxRedrive} puštanja potrošeno`, 'strop')
-  if (u.ukupnoUsd > cfg.maxUsdPoZadatku) return covjeku('novac', `zadatak je već potrošio ${u.ukupnoUsd.toFixed(2)} USD (> ${cfg.maxUsdPoZadatku})`, 'strop')
-  if (u.procjenaUsd > cfg.maxUsdPoPustanju) return covjeku('novac', `procjena puštanja ${u.procjenaUsd.toFixed(2)} USD > ${cfg.maxUsdPoPustanju} USD`)
+  // TASK-5959: na pretplati USD nije naplata (CLI ga računa po cjeniku API-ja) — mjerilo je kvota, a nju
+  // drže vrata autonomije u `uzrokNestao`. Novčana vrata ostaju samo uz API ključ.
+  const pretplata = u.naplata === 'pretplata'
+  if (!pretplata && u.ukupnoUsd > cfg.maxUsdPoZadatku) return covjeku('novac', `zadatak je već potrošio ${u.ukupnoUsd.toFixed(2)} USD (> ${cfg.maxUsdPoZadatku})`, 'strop')
+  if (!pretplata && u.procjenaUsd > cfg.maxUsdPoPustanju) return covjeku('novac', `procjena puštanja ${u.procjenaUsd.toFixed(2)} USD > ${cfg.maxUsdPoPustanju} USD`)
   if (sljedeca !== null && u.now < sljedeca) return odl('ceka', `sljedeća revizija za ${formatAge(sljedeca - u.now)} (puštanje ${redrive + 1}/${cfg.maxRedrive})`)
   if (!u.uzrokNestao.ok) return odl('ceka', `uzrok nije nestao: ${u.uzrokNestao.razlog}`)
   if (rizik) return covjeku(rizik.klasa, `rizik ${rizik.naziv} („${rizik.pogodak}”) — uvijek čovjeku, ne puštam sam`)
-  return odl('pusti', `prolazno (${izvor}), uzrok nestao (${u.uzrokNestao.razlog}) — vraćam u red (${redrive + 1}/${cfg.maxRedrive}, ≈${u.procjenaUsd.toFixed(2)} USD)`,
+  return odl('pusti', `prolazno (${izvor}), uzrok nestao (${u.uzrokNestao.razlog}) — vraćam u red (${redrive + 1}/${cfg.maxRedrive}, ≈${oznakaUsd(u.procjenaUsd, u.naplata)})`,
     { oznake: withRedriveTag(withBlokTag(tags, 'prolazno'), redrive + 1) })
 }
 
@@ -619,7 +633,7 @@ export interface BlockedBudget {
  */
 export function evaluateBlockedTasks(
   tasks: BlockedTask[],
-  opts: { now: number; config: BlockedReviewConfig; ulaz: (t: BlockedTask) => BlockedReviewInput; budzet: BlockedBudget },
+  opts: { now: number; config: BlockedReviewConfig; ulaz: (t: BlockedTask) => BlockedReviewInput; budzet: BlockedBudget; naplata?: NacinNaplate },
 ): BlockedDecision[] {
   const cfg = opts.config
   const sve = (tasks || []).map(t => decideBlockedTask(t, { ...opts.ulaz(t), now: opts.now, config: cfg }))
@@ -630,7 +644,7 @@ export function evaluateBlockedTasks(
   for (const d of kandidati) {
     const preko =
       n >= cfg.maxPustanjaPoProlazu ? `${cfg.maxPustanjaPoProlazu} puštanja po prolazu`
-      : usd + d.procjenaUsd > cfg.maxUsdDnevno ? `dnevni ${usd.toFixed(2)} + ${d.procjenaUsd.toFixed(2)} > ${cfg.maxUsdDnevno} USD`
+      : opts.naplata !== 'pretplata' && usd + d.procjenaUsd > cfg.maxUsdDnevno ? `dnevni ${usd.toFixed(2)} + ${d.procjenaUsd.toFixed(2)} > ${cfg.maxUsdDnevno} USD`
       : opts.budzet.pustenoBrojDanas + n >= udioMax ? `udio ${udioMax} od ${opts.budzet.spawnova24h} spawnova u 24 h`
       : null
     if (preko) {
@@ -715,6 +729,8 @@ export function makeBlockedReviewLookup(db: Db, opts: {
   now: number; config: BlockedReviewConfig; uzrok: UzrokProvjera
   deploy?: (servis: string) => DeployProvjera
   kriticarSpreman?: boolean
+  /** TASK-5959: način naplate čvora (NacinNaplate.odrediNacinNaplate); bez njega `kljuc`. */
+  naplata?: NacinNaplate
 }): (t: BlockedTask) => BlockedReviewInput {
   const arhivirani = new Set<string>()
   try { for (const r of db.prepare("SELECT id FROM projects WHERE status = 'archived'").all()) arhivirani.add(String(r.id)) } catch { /* bez projekata */ }
@@ -789,7 +805,7 @@ export function makeBlockedReviewLookup(db: Db, opts: {
     return {
       now: opts.now, config: opts.config, ulazakMs, redrive: redriveIzOznaka(t.tags), uzrokNestao: opts.uzrok,
       projektArhiviran: arhivirani.has(projekt), rjesenoDrugdje: rjeseno, procjenaUsd: Math.round(procjena * 100) / 100,
-      ukupnoUsd: ukupno.get(id) || 0, lanac, deploy, kriticarSpreman: !!opts.kriticarSpreman,
+      ukupnoUsd: ukupno.get(id) || 0, lanac, deploy, kriticarSpreman: !!opts.kriticarSpreman, naplata: opts.naplata,
     }
   }
 }
@@ -799,7 +815,7 @@ export function zapisRevizije(d: BlockedDecision, nacin: NacinRevizije, izvedeno
   return {
     ts: new Date(now).toISOString(), taskId: d.taskId, klasa: d.klasa, pravilo: d.izvor, presuda: d.presuda,
     razlog: d.razlog, nacin: nacin === 'on' ? 'live' : 'shadow', izvedeno, redrive: d.redrive,
-    usd_procjena: d.procjenaUsd, sljedeca: d.sljedecaRevizijaMs ? new Date(d.sljedecaRevizijaMs).toISOString() : null,
+    usd_procjena: d.procjenaUsd, naplata: d.naplata ?? 'kljuc', sljedeca: d.sljedecaRevizijaMs ? new Date(d.sljedecaRevizijaMs).toISOString() : null,
   }
 }
 // ─── Pregled za ploču (§9): tri skupine koje vlasnik traži ───────────────────────────────
@@ -871,6 +887,8 @@ export function pregledBlokiranih(tasks: BlockedTask[], o: {
   budzet: BlockedBudget
   /** Ulaz za `decideBlockedTask` (ploča: `makeBlockedReviewLookup` bez StaleCodeCheck i bez mjerenja okoline). */
   ulaz?: (t: BlockedTask) => BlockedReviewInput
+  /** TASK-5959: na pretplati USD je ekvivalent API-ja — ploča ga tako i prikazuje. */
+  naplata?: NacinNaplate
 }) {
   const poKlasi: Record<string, number> = Object.fromEntries(BLOK_KLASE.map(k => [k, 0]))
   const skupine: Record<SkupinaBlokade, number> = { ponovno: 0, covjeku: 0, istroseno: 0, ostalo: 0 }
@@ -925,6 +943,7 @@ export function pregledBlokiranih(tasks: BlockedTask[], o: {
     proracun: {
       danasUsd: Math.round(o.budzet.pustenoUsdDanas * 100) / 100, danasBroj: o.budzet.pustenoBrojDanas,
       maxUsdDnevno: o.config.maxUsdDnevno, maxPustanjaPoProlazu: o.config.maxPustanjaPoProlazu, maxRedrive: o.config.maxRedrive,
+      naplata: o.naplata ?? 'kljuc',
     },
   }
 }

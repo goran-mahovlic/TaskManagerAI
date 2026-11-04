@@ -74,6 +74,8 @@ export interface CostEntry {
   /** Projekt SAMO za retke bez `task_id`; inače se čita JOIN-om na `tasks`. */
   projectId: string | null
   costUsd: number
+  /** TASK-5959: `pretplata` = iznos je ekvivalent API-ja (bez naplate); NULL = nije zabilježeno. */
+  naplata?: 'pretplata' | 'kljuc' | null
 }
 
 /** Potrošnja jednog projekta u prozoru od N dana (rezultat JOIN-a na `tasks`). */
@@ -192,8 +194,8 @@ export class CostTracker {
    * odbacuje umjesto da se zamrzne kriva vrijednost.
    */
   logUsage(
-    entry: Omit<CostEntry, 'timestamp' | 'costUsd' | 'cacheReadTokens' | 'cacheWriteTokens' | 'sessionId' | 'turns' | 'projectId'>
-      & Partial<Pick<CostEntry, 'cacheReadTokens' | 'cacheWriteTokens' | 'sessionId' | 'costUsd' | 'turns' | 'projectId'>>,
+    entry: Omit<CostEntry, 'timestamp' | 'costUsd' | 'cacheReadTokens' | 'cacheWriteTokens' | 'sessionId' | 'turns' | 'projectId' | 'naplata'>
+      & Partial<Pick<CostEntry, 'cacheReadTokens' | 'cacheWriteTokens' | 'sessionId' | 'costUsd' | 'turns' | 'projectId' | 'naplata'>>,
   ): void {
     const cacheRead = entry.cacheReadTokens ?? 0
     const cacheWrite = entry.cacheWriteTokens ?? 0
@@ -204,11 +206,11 @@ export class CostTracker {
     this.db.prepare(`
       INSERT INTO cost_log (id, agent_id, task_id, model, input_tokens, output_tokens,
                             cache_read_tokens, cache_write_tokens, session_id, cost_usd,
-                            turns, project_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            turns, project_id, naplata)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(id, entry.agentId, entry.taskId, entry.model, entry.inputTokens, entry.outputTokens,
            cacheRead, cacheWrite, entry.sessionId ?? null, costUsd,
-           entry.turns ?? null, projectId)
+           entry.turns ?? null, projectId, entry.naplata ?? null)
   }
 
   getTotalCost(options?: { agentId?: string; from?: string; to?: string }): number {
@@ -332,6 +334,8 @@ export class CostTracker {
       // Z10/TASK-3011 — oba bez DEFAULT-a: NULL znači „nije mjereno", 0 bi bilo mjerenje.
       ['turns', 'INTEGER'],
       ['project_id', 'TEXT'],
+      // TASK-5959: NULL = nije zabilježeno (stari retci); 'pretplata' = cost_usd je ekvivalent API-ja.
+      ['naplata', 'TEXT'],
     ]
     for (const [col, decl] of additions) {
       if (!existing.has(col)) this.db.exec(`ALTER TABLE cost_log ADD COLUMN ${col} ${decl}`)

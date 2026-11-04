@@ -65,7 +65,7 @@ export interface HookBlockVerdict {
   /** Ime hook-događaja koji je blokirao (npr. 'UserPromptSubmit'), ako je pročitano. */
   hookEvent: string | null
   /** Strojni kod za blocked_reason / telemetriju. */
-  code: 'session-budget' | 'hook-block' | 'no-turns' | 'ok'
+  code: 'session-budget' | 'hook-block' | 'no-turns' | 'kvota-429' | 'ok'
   /** Kratak, jednoredni razlog BEZ vraćenog prompta — siguran za blocked_reason i notifikaciju. */
   reason: string
   /** Puni tekst blokade s odsječenim "Original prompt:" repom (za progress_notes). */
@@ -91,6 +91,44 @@ const NO_TURNS_VERDICT: HookBlockVerdict = {
   code: 'no-turns',
   reason: 'CLI je izašao bez ijednog modelskog koraka (num_turns=0) — agent nije napisao ni jedan token.',
   detail: 'num_turns=0 uz exit 0: ulaz je odbijen prije modela (hook ili odbijen prompt).',
+}
+
+/**
+ * TASK-5959: potpisi odbijenice kvote u izlazu CLI-ja (isti razred kao SpawnBreaker.REJECTION_PATTERNS,
+ * bez preopterećenja/503 — to nije kvota). Gledaju se SAMO kad model nije uredno završio
+ * (`num_turns=0` ili exit ≠ 0): izvještaj koji „429” samo spominje ne smije pasti pod filter.
+ */
+const KVOTA_PATTERNS: RegExp[] = [
+  /\b429\b/,
+  /rate[ _-]?limit/i,
+  /usage limit|limit reached/i,
+  /session limit|session_limit/i,
+]
+
+/**
+ * Prekid zbog kvote usred rada (Mac 4. 11. 2026., TASK-131): CLI je 1674 s radio, sesija 28 → 100 %,
+ * pa vratio exit 0, `num_turns=0` i total_cost_usd 10,55. Stari put je to zvao „no-turns — ulaz je
+ * odbijen” i pravi uzrok (429) se izgubio. Ovo je PROLAZNI uzrok: zadatak se vraća u pending i čeka
+ * obnovu kvote (vrata autonomije + QuotaWakeup), bez blok:novac i bez čovjeka.
+ */
+function kvotaVerdict(postotak: number | null | undefined): HookBlockVerdict {
+  const p = typeof postotak === 'number' && Number.isFinite(postotak) ? Math.round(postotak) : 100
+  const reason = `prekid: kvota sesije ${p} % (429)`
+  return {
+    blocked: true,
+    hookEvent: null,
+    code: 'kvota-429',
+    reason,
+    detail: `${reason} — kvota pretplate je potrošena usred rada; nedovršeni rad nije predan.`,
+  }
+}
+
+export function jePrekidKvote(exitCode: number, stdout: string, stderr: string, meta: SpawnMeta): boolean {
+  const nijeZavrsio = meta.numTurns === 0 || exitCode !== 0
+  if (!nijeZavrsio) return false
+  if (typeof meta.sessionPercentAfter === 'number' && meta.sessionPercentAfter >= 100) return true
+  const hay = `${extractResultText(stdout || '')}\n${stderr || ''}`.slice(0, 20_000)
+  return KVOTA_PATTERNS.some((p) => p.test(hay))
 }
 
 /**
@@ -176,6 +214,11 @@ export interface SpawnOutcome {
   taskUpdate: Record<string, unknown> | null
   /** Kratka poruka za pošiljatelja (bez vraćenog prompta). */
   notice: string
+  /**
+   * TASK-5959: zadatak se vraća u `pending` (`POST /reclaim`, in_progress → pending) umjesto u
+   * `blocked`. Pozivatelj bez povrata šalje `taskUpdate` (blocked + prolazni `kvota-429`).
+   */
+  povratUPending?: { reason: string }
 }
 
 /**
@@ -193,6 +236,8 @@ export interface SpawnMeta {
    * prošao kao `completed` s praznim rezultatom.
    */
   numTurns?: number | null
+  /** TASK-5959: postotak sesije iz mjerila odmah nakon spawna; ≥ 100 uz nedovršen rad = prekid kvote. */
+  sessionPercentAfter?: number | null
 }
 
 export function classifySpawnOutcome(
@@ -201,7 +246,23 @@ export function classifySpawnOutcome(
   stderr: string = '',
   meta: SpawnMeta = {},
 ): SpawnOutcome {
-  const block = meta.numTurns === 0 ? NO_TURNS_VERDICT : detectHookBlock(stdout, stderr)
+  const hook = detectHookBlock(stdout, stderr)
+  const block = hook.blocked ? hook
+    : jePrekidKvote(exitCode, stdout, stderr, meta) ? kvotaVerdict(meta.sessionPercentAfter)
+    : meta.numTurns === 0 ? NO_TURNS_VERDICT : hook
+
+  if (block.code === 'kvota-429') {
+    const note = `⏳ ${block.detail} Zadatak je vraćen u pending i čeka obnovu kvote (vrata autonomije, QuotaWakeup) — ` +
+      'nije potrebno odobrenje troška: na pretplati USD iz CLI-ja je samo ekvivalent API-ja. ' +
+      'Ako je zadatak prevelik za jednu sesiju, razloži ga (podjela po kvoti).'
+    return {
+      kind: 'blocked',
+      block,
+      taskUpdate: { status: 'blocked', blockedReason: 'kvota-429', progressNotes: [note] },
+      notice: `⏳ Zadatak prekinut — ${block.reason}; čeka obnovu kvote`,
+      povratUPending: { reason: block.reason },
+    }
+  }
 
   if (block.blocked) {
     const scope =
