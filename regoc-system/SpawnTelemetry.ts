@@ -88,6 +88,8 @@ export interface SpawnEnvelope {
   isError: boolean
   /** TASK-5959: `api_error_status` omotnice (npr. 429 = kvota/rate limit) — polje CLI-ja, ne tekst modela. */
   apiErrorStatus?: number | null
+  /** TASK-5959: cijeli izlaz je JSON omotnica CLI-ja (`type: "result"`), ne JSON izvučen iz teksta. */
+  strict?: boolean
   /** Kratko objašnjenje zašto se palo na fallback (za dnevnik), ili null. */
   parseNote: string | null
 }
@@ -212,6 +214,7 @@ export function parseSpawnOutput(stdout: string): SpawnEnvelope {
     model: folded.model,
     isError: j.is_error === true,
     apiErrorStatus: optNum(j.api_error_status),
+    strict: (() => { try { const c = JSON.parse(raw.trim()); return !!c && c.type === 'result' } catch { return false } })(),
     parseNote: null,
   }
 }

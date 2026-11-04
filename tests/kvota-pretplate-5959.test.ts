@@ -179,11 +179,18 @@ describe('HookBlockGuard — prekid zbog kvote', () => {
       result: "You've hit your session limit · resets 8:50pm (Europe/Zagreb)", total_cost_usd: 7.1 })
     const env = parseSpawnOutput(omotnica)
     expect(env.apiErrorStatus).toBe(429)
+    expect(env.strict).toBe(true)
+    // JSON izvučen iz teksta (drugi CLI, model ga je napisao) nije stroga omotnica
+    expect(parseSpawnOutput('evo: ' + omotnica).strict).not.toBe(true)
     const o = classifySpawnOutcome(1, env.resultText, '', { numTurns: env.numTurns, sessionPercentAfter: 99, isError: env.isError, apiErrorStatus: env.apiErrorStatus })
     expect(o.block.code).toBe('kvota-429')
     expect(JSON.stringify(o.taskUpdate)).toContain('prekid: kvota sesije 99 % (429)')
     // isti tekst bez api_error_status, uz is_error: result je poruka CLI-ja → i dalje kvota
     expect(classifySpawnOutcome(1, env.resultText, '', { numTurns: 68, isError: true }).block.code).toBe('kvota-429')
+  })
+  test('daemon: polja omotnice (is_error, api_error_status) samo iz stroge omotnice CLI-ja', () => {
+    const src = readFileSync(join(PAKET, 'regoc-system/RegocDaemon.ts'), 'utf-8')
+    expect(src).toContain('apiErrorStatus: envelope.strict ? (envelope.apiErrorStatus ?? null) : null')
   })
   test('daemon: povrat u pending samo na pretplati i najviše MAX_POVRATA_KVOTE puta (oznaka prekid-kvote:N)', () => {
     const src = readFileSync(join(PAKET, 'regoc-system/RegocDaemon.ts'), 'utf-8')
