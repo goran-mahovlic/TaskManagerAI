@@ -121,6 +121,12 @@ export interface RazgovorOvisnosti {
   nalozi?: Pick<NaloziPoteza, 'izdaj' | 'opozovi'>
   /** TASK-5509: ploča može slati odgovor na mail (SMTP spreman) — uputa modelu; čita se po potezu. */
   odgovorPoste?: () => boolean
+  /**
+   * TASK-077: poslije poslanog odgovora iz sesije chata (ne bot-poteza ni dežurnog) — dojava potrošnje.
+   * Sesija razgovora ne izvršava kuke (`--setting-sources ''`), pa Stop kuka ovdje ne postoji.
+   * Fire-and-forget: povratna vrijednost se ne čeka, greška ne dira potez.
+   */
+  nakonOdgovora?: (z: { kanal: string; chatId: string; sessionId: string; potez: string }) => void
 }
 
 export interface RazgovorJezgra extends Razgovor {
@@ -795,6 +801,11 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
       ...(prijenos && prijenos !== 'bez-spomena' && prijenos !== 'iskljuceno' ? { prijenos } : {}),
     })
     konzola(`💬 ⇠ ${s.ime || 'bot'} [${p.kanal}:${p.chatId}] ${opisPoteza(zajednicko)}: „${zaKonzolu(odgovor)}"${zaSlanje.length ? ` · 📎 ${zaSlanje.length}` : ''}${dezurniPotez ? ` · 🔻 dežurni ${dezurniPotez}` : ''}`, 'ok')
+
+    if (sessionId && !botPotez && !dezurniPotez && d.nakonOdgovora) {
+      try { d.nakonOdgovora({ kanal: p.kanal, chatId: p.chatId, sessionId, potez: p.porukaId || `t${t0}` }) }
+      catch (e: any) { log(`[razgovor] ${c.kljuc}: dojava potrošnje: ${String(e?.message || e)}`) }
+    }
 
     zaustaviTajmer()
     if (zr) {

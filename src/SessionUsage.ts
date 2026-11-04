@@ -242,3 +242,48 @@ export function createDefaultDeps(state: UsageState): UsageDeps {
     state,
   }
 }
+
+/** Rok dojave potrošnje poslije odgovora razgovora: probe (15 s) + mogući drugi pokušaj na 401 + predaja. */
+export const DOJAVA_POTROSNJE_ROK_MS = 45_000
+
+/**
+ * TASK-077: dojava potrošnje u chat poslije odgovora razgovora. Sesija razgovora ne izvršava kuke
+ * (`--setting-sources ''`), pa ploča sama pokreće isto što bi Stop kuka: `session_usage.py --hook stop`
+ * sa `session_id` (i oznakom poteza) na stdinu. Skripta mapira sesiju na chat preko
+ * `razgovor/sesije.json`, preda redak izlaznom pretincu i čuva zaštitu od poplave (TASK-066).
+ * Fire-and-forget: ne čeka se, proces se ubija nakon roka, greška ide samo u `log`.
+ */
+export function dojaviPotrosnjuSesije(
+  z: { sessionId: string; potez: string; dataDir: string },
+  o: { skripta?: string; rokMs?: number; env?: Record<string, string | undefined>; log?: (r: string) => void } = {},
+): void {
+  const env = o.env ?? process.env
+  try {
+    const proc = Bun.spawn(['python3', o.skripta || SESSION_USAGE_SCRIPT, '--hook', 'stop'], {
+      stdin: new TextEncoder().encode(JSON.stringify({ session_id: z.sessionId, potez: z.potez })),
+      stdout: 'ignore',
+      stderr: 'pipe',
+      env: {
+        HOME: env.HOME || homedir(),
+        ...(env.TM_HOME ? { TM_HOME: env.TM_HOME } : {}),
+        ...(env.TM_CREDENTIALS ? { TM_CREDENTIALS: env.TM_CREDENTIALS } : {}),
+        ...(env.REGOC_TZ ? { REGOC_TZ: env.REGOC_TZ } : {}),
+        // iste mape iz kojih razgovor ploče čita sesije i šalje pretinac
+        TM_RAZGOVOR_SESIJE: join(z.dataDir, 'razgovor', 'sesije.json'),
+        TM_IZLAZNI_PRETINAC: join(z.dataDir, 'razgovor', 'izlazni_pretinac'),
+        PATH: env.PATH || '/usr/local/bin:/usr/bin:/bin',
+        LANG: 'en_US.UTF-8',
+      },
+    })
+    const timer = setTimeout(() => { try { proc.kill() } catch {} }, o.rokMs ?? DOJAVA_POTROSNJE_ROK_MS)
+    void proc.exited.then(async kod => {
+      clearTimeout(timer)
+      if (kod !== 0) {
+        const greska = (await new Response(proc.stderr).text().catch(() => '')).trim()
+        o.log?.(`[razgovor] dojava potrošnje: session_usage.py exit ${kod}${greska ? ': ' + greska.slice(0, 200) : ''}`)
+      }
+    }).catch(() => clearTimeout(timer))
+  } catch (e: any) {
+    o.log?.(`[razgovor] dojava potrošnje nije pokrenuta: ${String(e?.message || e)}`)
+  }
+}

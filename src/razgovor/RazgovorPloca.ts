@@ -22,6 +22,7 @@ import { stvoriZadatkeRazgovora, type PlocaRazgovora } from './ZadatakRazgovora'
 import { procitajPosiljatelje, zabiljeziPosiljatelja, type Posiljatelj } from './Posiljatelji'
 import { ciljRazgovora, SNIMKA_KLJUC, type CiljRazgovora } from '../core/models/PrebaciSve'
 import { procitajTajnu } from '../core/ConfigModul'
+import { dojaviPotrosnjuSesije } from '../SessionUsage'
 import type { RazgovorUlaza } from '../TelegramPoller'
 import { MIN_TAJNA, TAJNA_PRIMANJA, TAJNA_SLANJA, cistaAdresa, imeTajneZa, stvoriBotKanal, tajnaZaBota, type BotKanal, type Zahtjev } from './BotKanal'
 import {
@@ -218,6 +219,12 @@ export function sklopiRazgovor(o: SklapanjeOpcije): RazgovorSloj {
     zadaci,
     // TASK-5359: rezervni model iz `dezurni.json` paketa — bez mosta glavnog sustava.
     dezurni: o.dezurni || dezurniRazgovora(),
+    // TASK-077: dojava potrošnje poslije svakog odgovora u Telegram chat (sesija razgovora nema Stop kuku);
+    // `TM_RAZGOVOR_DOJAVA_POTROSNJE=0` je isključuje.
+    nakonOdgovora: o.nakonOdgovora ?? (o.env.TM_RAZGOVOR_DOJAVA_POTROSNJE === '0' ? undefined : z => {
+      if (z.kanal !== 'telegram') return
+      dojaviPotrosnjuSesije({ sessionId: z.sessionId, potez: z.potez, dataDir: o.dataDir }, { env: o.env, log: o.log })
+    }),
   })
   const put = posiljateljiPut(o.dataDir)
   ulaz = { razgovor: jezgra, postavke, zabiljezi: p => zabiljeziPosiljatelja(put, p), konzola: o.konzola, botKanal }

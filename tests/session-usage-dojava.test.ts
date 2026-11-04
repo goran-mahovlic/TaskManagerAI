@@ -146,3 +146,37 @@ describe('session_usage — dojava kroz izlazni pretinac ploče', () => {
     expect(JSON.parse(readFileSync(join(home, 'data', 'session_usage.telegram.state.json'), 'utf8'))['telegram:-1001234567890'].potez).toBe('4711')
   })
 })
+
+describe('TASK-077 — dojaviPotrosnjuSesije (ploča pokreće --hook stop)', () => {
+  test('pokrene skriptu s --hook stop, session_id i potezom na stdinu i mapama razgovora; ne čeka', async () => {
+    const { dojaviPotrosnjuSesije } = await import('../src/SessionUsage')
+    const d = privremenaMapa()
+    const izlaz = join(d, 'poziv.json')
+    const skripta = join(d, 'lazna.py')
+    writeFileSync(skripta, [
+      'import json, os, sys',
+      `json.dump({"argv": sys.argv[1:], "stdin": json.loads(sys.stdin.read()), "sesije": os.environ.get("TM_RAZGOVOR_SESIJE"),`,
+      `  "pretinac": os.environ.get("TM_IZLAZNI_PRETINAC"), "tm_home": os.environ.get("TM_HOME")}, open(${JSON.stringify(izlaz)}, "w"))`,
+    ].join('\n'))
+    const t = Date.now()
+    dojaviPotrosnjuSesije({ sessionId: 'ses-grupa', potez: '4711', dataDir: join(d, 'data') },
+      { skripta, env: { PATH: process.env.PATH, HOME: d, TM_HOME: d } })
+    expect(Date.now() - t).toBeLessThan(200)
+    for (let i = 0; i < 100 && !existsSync(izlaz); i++) await new Promise(r => setTimeout(r, 50))
+    expect(JSON.parse(readFileSync(izlaz, 'utf8'))).toEqual({
+      argv: ['--hook', 'stop'], stdin: { session_id: 'ses-grupa', potez: '4711' },
+      sesije: join(d, 'data', 'razgovor', 'sesije.json'), pretinac: join(d, 'data', 'razgovor', 'izlazni_pretinac'), tm_home: d,
+    })
+  })
+
+  test('skripta koja visi se ubija nakon roka i javlja u log', async () => {
+    const { dojaviPotrosnjuSesije } = await import('../src/SessionUsage')
+    const d = privremenaMapa()
+    const skripta = join(d, 'visi.py')
+    writeFileSync(skripta, 'import time\ntime.sleep(30)\n')
+    const log: string[] = []
+    dojaviPotrosnjuSesije({ sessionId: 's', potez: 'p', dataDir: d }, { skripta, rokMs: 100, env: { PATH: process.env.PATH, HOME: d }, log: r => log.push(r) })
+    for (let i = 0; i < 60 && !log.length; i++) await new Promise(r => setTimeout(r, 50))
+    expect(log[0]).toContain('session_usage.py exit')
+  })
+})

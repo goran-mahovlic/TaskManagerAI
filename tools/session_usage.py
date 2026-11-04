@@ -569,7 +569,7 @@ def hook_stop(session_id: str = "", potez: str = "") -> None:
         append_log(entry)
         write_cache(entry)                       # osvježi keš za idući gate
         msg = _oneline(entry)
-    except Exception as ex:
+    except (Exception, SystemExit) as ex:   # SystemExit: nema prijave / probe pao — kuka ipak javlja
         msg = f"📊 Stanje sesije: nedostupno ({type(ex).__name__})"
     send_telegram(msg, session_id, potez)        # best-effort na Telegram + upis u TG_LOG
     print(json.dumps({"systemMessage": msg, "suppressOutput": True}, ensure_ascii=False))

@@ -496,3 +496,39 @@ describe('TASK-5300: identitet zna koju memoriju bot ima', () => {
     expect(o.izv.zahtjevi[0]!.systemPrompt!).toContain('Memorija razgovora je isključena')
   })
 })
+
+// ─── TASK-077: dojava potrošnje poslije odgovora ─────────────────────────────
+
+describe('TASK-077 — nakonOdgovora (sesija razgovora nema Stop kuku)', () => {
+  test('poslan odgovor → točno jedan poziv sa sesijom chata i ID-om poruke, tek poslije slanja', async () => {
+    const pozivi: { kanal: string; chatId: string; sessionId: string; potez: string; poslano: number }[] = []
+    let kanalRef: PapirnatiKanal | null = null
+    const o = okolina({}, { nakonOdgovora: z => { pozivi.push({ ...z, poslano: kanalRef!.tekstovi.length }) } })
+    kanalRef = o.kanal
+    const p = por({ tekst: 'koliko je sati' })
+    o.r.primi(p, o.kanal)
+    await o.r.mirno()
+    expect(pozivi).toEqual([{ kanal: 'signal', chatId: 'c1', sessionId: 'S1', potez: p.porukaId, poslano: 1 }])
+  })
+
+  test('kvar izvršitelja → bez dojave; greška kuke ne ruši potez', async () => {
+    let n = 0
+    const o = okolina({}, { nakonOdgovora: () => { n++; throw new Error('pukla') } })
+    o.izv.odgovori.push({ exitCode: 1, greska: 'kvar' })
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(n).toBe(0)
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(n).toBe(1)
+    expect(o.kanal.tekstovi.at(-1)!.tekst).toBe('odgovor')
+  })
+
+  test('kuka se ne čeka (fire-and-forget)', async () => {
+    const o = okolina({}, { nakonOdgovora: () => { void new Promise(r => setTimeout(r, 5000)) } })
+    const t = Date.now()
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(Date.now() - t).toBeLessThan(2000)
+  })
+})
