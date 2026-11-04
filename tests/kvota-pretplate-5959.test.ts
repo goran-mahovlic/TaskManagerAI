@@ -1,7 +1,7 @@
 /**
  * TASK-5959 — strop po kvoti pretplate umjesto USD + podjela velikih zadataka da stanu u kvotu.
  *
- * Povod (macmini-pv, 4. 11. 2026.): TASK-131 (Manda, 60 priča) radio je 1674 s na Opusu, sesija
+ * Povod (Mac čvor, 4. 11. 2026.): TASK-131 (Manda, 60 priča) radio je 1674 s na Opusu, sesija
  * 28 → 100 % → 429. CLI je vratio exit 0, num_turns=0 i total_cost_usd 10,55 (procjena po cjeniku
  * API-ja — čvor je na pretplati, naplate nema). Daemon je to zapisao kao „no-turns” (ulaz odbijen),
  * a revizija blokiranih kao „zadatak je već potrošio 10.55 USD (> 10)” → blok:novac + waiting-for-human.
@@ -169,9 +169,18 @@ describe('HookBlockGuard — prekid zbog kvote', () => {
     const o = classifySpawnOutcome(0, 'UserPromptSubmit operation blocked by hook:\n⛔ Potrošnja sesije je 99% (prag 97%).', '', { numTurns: 0, sessionPercentAfter: 99 })
     expect(o.block.code).toBe('session-budget')
   })
+  test('model koji je radio (num_turns>0) i pao s exit 1 ne izaziva kvotu svojim tekstom; stderr da', () => {
+    expect(classifySpawnOutcome(1, 'u izvještaju piše 429 rate limit', '', { numTurns: 7, sessionPercentAfter: 60 }).block.code).not.toBe('kvota-429')
+    expect(classifySpawnOutcome(1, 'x', 'API Error: 429', { numTurns: 7, sessionPercentAfter: 60 }).block.code).toBe('kvota-429')
+  })
+  test('daemon: povrat u pending samo na pretplati i najviše MAX_POVRATA_KVOTE puta (oznaka prekid-kvote:N)', () => {
+    const src = readFileSync(join(PAKET, 'regoc-system/RegocDaemon.ts'), 'utf-8')
+    expect(src).toMatch(/outcome\.povratUPending && nacinNaplateCvora\(\) === 'pretplata' && povratKvote < MAX_POVRATA_KVOTE/)
+    expect(src).toContain('prekid-kvote:${povratKvote + 1}')
+  })
   test('daemon za kvota-429 radi reclaim (in_progress → pending), ne PUT blocked', () => {
     const src = readFileSync(join(PAKET, 'regoc-system/RegocDaemon.ts'), 'utf-8')
-    expect(src).toMatch(/povratUPending[\s\S]{0,600}\/reclaim/)
+    expect(src).toMatch(/povratUPending[\s\S]{0,2500}\/reclaim/)
   })
 })
 

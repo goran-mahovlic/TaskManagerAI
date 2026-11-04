@@ -4121,11 +4121,23 @@ function spawnAgentOnDemand(
           // kvota iznad praga; QuotaWakeup na obnovi prisili svježe mjerenje. Padne li povrat → stari
           // PUT blocked s prolaznim `kvota-429` (revizija ga pušta kad uzrok nestane).
           let vracenUPending = false
+          // Samo na pretplati (uz API ključ ostaju USD strop i brojač puštanja revizije) i najviše
+          // MAX_POVRATA_KVOTE uzastopnih povrata (oznaka `prekid-kvote:N`) — dalje ide blocked pa revizija.
+          let povratKvote = 0
           if (taskId && outcome.povratUPending) {
+            try {
+              const t = await (await fetch(`${TASK_MANAGER_API}/${taskId}`)).json() as any
+              for (const o of (Array.isArray(t?.tags) ? t.tags : [])) { const m = /^prekid-kvote:(\d+)$/.exec(String(o)); if (m) povratKvote = Math.max(povratKvote, Number(m[1])) }
+            } catch {}
+          }
+          if (taskId && outcome.povratUPending && nacinNaplateCvora() === 'pretplata' && povratKvote < MAX_POVRATA_KVOTE) {
             try {
               await fetch(`${TASK_MANAGER_API}/${taskId}`, {
                 method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ progressNotes: (outcome.taskUpdate as any)?.progressNotes || [] }),
+                body: JSON.stringify({ progressNotes: (outcome.taskUpdate as any)?.progressNotes || [], tags: await (async () => {
+                  const t = await (await fetch(`${TASK_MANAGER_API}/${taskId}`)).json() as any
+                  return [...(Array.isArray(t?.tags) ? t.tags : []).filter((o: string) => !/^prekid-kvote:\d+$/.test(String(o))), `prekid-kvote:${povratKvote + 1}`]
+                })() }),
               })
               const r = await fetch(`${TASK_MANAGER_API}/${taskId}/reclaim`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -6521,6 +6533,9 @@ function nacinNaplateCvora(postavka?: unknown): NacinNaplate {
   try { postotak = readSessionUsage()?.sessionPercent ?? null } catch { /* bez mjerila */ }
   return odrediNacinNaplate({ postavka: p, env: process.env, tajna: procitajTajnuSpremista, postotakSesije: postotak }).nacin
 }
+
+/** TASK-5959: najviše uzastopnih povrata u pending zbog kvote; dalje blocked/kvota-429 → revizija (redrive strop). */
+const MAX_POVRATA_KVOTE = 3
 
 async function revidirajBlokirane(db: Database, now: number): Promise<void> {
   const nacin = nacinRevizije(n => isEnabled(n))

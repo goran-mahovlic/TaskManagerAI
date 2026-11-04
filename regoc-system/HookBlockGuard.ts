@@ -127,7 +127,9 @@ export function jePrekidKvote(exitCode: number, stdout: string, stderr: string, 
   const nijeZavrsio = meta.numTurns === 0 || exitCode !== 0
   if (!nijeZavrsio) return false
   if (typeof meta.sessionPercentAfter === 'number' && meta.sessionPercentAfter >= 100) return true
-  const hay = `${extractResultText(stdout || '')}\n${stderr || ''}`.slice(0, 20_000)
+  // Tekst rezultata samo kad model nije napravio NIJEDAN korak (onda je to poruka CLI-ja, ne modela);
+  // inače samo stderr — model ne smije izazvati „povrat zbog kvote” onim što napiše.
+  const hay = `${meta.numTurns === 0 ? extractResultText(stdout || '') : ''}\n${stderr || ''}`.slice(0, 20_000)
   return KVOTA_PATTERNS.some((p) => p.test(hay))
 }
 
