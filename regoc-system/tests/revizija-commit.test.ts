@@ -48,16 +48,18 @@ describe('klasa commit — prepoznavanje', () => {
     expect(k.izvor).toBe('GitCommitGate no_commit')
   })
 
-  test('strojni kod COMMIT: također daje klasu commit', () => {
-    expect(klasificirajBlokadu(zadatak({ blockedReason: 'COMMIT: čeka commit' }), { rizikPreteze: false }).klasa).toBe('commit')
+  // TASK-5959 (sigurnosni pregled): klasa koja smije zatvoriti zadatak ne nastaje iz prefiksa koji može napisati bilo tko.
+  test('golo „COMMIT:” u razlogu NE daje klasu commit (samo točan razlog vratara)', () => {
+    expect(klasificirajBlokadu(zadatak({ blockedReason: 'COMMIT: čeka commit' }), { rizikPreteze: false }).klasa).not.toBe('commit')
   })
 
   test('oznaka blok:commit (nakon prvog prolaza) zadržava klasu', () => {
     expect(klasificirajBlokadu(zadatak({ blockedReason: '', tags: ['lanac', 'blok:commit'] }), { rizikPreteze: false }).klasa).toBe('commit')
   })
 
-  test('commit je u klaseUzivo po zadanom i u skupini „ponovno”', () => {
-    expect(DEFAULT_BLOCKED_REVIEW_CONFIG.klaseUzivo).toContain('commit')
+  // TASK-5959: fail-closed — zatvaranje bez novog rada uživo je samo uz izričitu postavku instalacije.
+  test('commit NIJE u zadanim klasama uživo (uključuje se postavkom), a skupina je „ponovno”', () => {
+    expect(DEFAULT_BLOCKED_REVIEW_CONFIG.klaseUzivo).not.toContain('commit')
     const t = zadatak()
     expect(skupinaBlokade(t, { klasa: 'commit', presuda: 'ceka' }, CFG)).toBe('ponovno')
   })
@@ -66,9 +68,9 @@ describe('klasa commit — prepoznavanje', () => {
     expect(sljedecaRevizijaMs('commit', 0, NOW, CFG)).toBe(NOW + H)
   })
 
-  test('postavke bez commit u klaseUzivo ne ruše učitavanje', () => {
+  test('bez datoteke postavki klaseUzivo su zadane (bez commit)', () => {
     const c = loadBlockedReviewConfig('/nepostoji/stale-watchdog.json')
-    expect(c.klaseUzivo).toContain('commit')
+    expect(c.klaseUzivo).toEqual(['lanac', 'deploy'])
   })
 })
 
@@ -99,16 +101,22 @@ describe('klasa commit — commit postoji → zatvori', () => {
     expect(sve[0]!.presuda).toBe('zatvori-commit')
   })
 
-  test('oznaka samo-tekst dodana poslije blokade također zatvara', () => {
+  // TASK-5959: bez commita iz gita nema automatskog zatvaranja — rad se vraća izvršitelju s uputom.
+  test('oznaka samo-tekst dodana poslije blokade NE zatvara sama (nema commita iz gita)', () => {
     const t = zadatak({ tags: ['lanac', 'samo-tekst'] })
     const d = decideBlockedTask(t, ulaz(t, []))
-    expect(d.presuda).toBe('zatvori-commit')
+    expect(d.presuda).not.toBe('zatvori-commit')
   })
 
-  test('vratar isključen (live=false) — ploča bi pustila, pa revizija zatvara', () => {
+  test('vratar isključen (live=false) — revizija ne zatvara bez dokaza iz gita', () => {
     const t = zadatak()
     const c = provjeriCommit(t, { ...GCFG, live: false }, () => [])
-    expect(c.prihvaca).toBe(true)
+    expect(c.prihvaca).toBe(false)
+  })
+
+  test('SHA samo iz result_summaryja (ne iz gita) ne zatvara', () => {
+    const t = { ...zadatak(), resultSummary: 'abc1234 TASK-61 gotovo' } as any
+    expect(provjeriCommit(t, GCFG, () => []).prihvaca).toBe(false)
   })
 })
 

@@ -493,7 +493,9 @@ const DORA_U_KLASU: Record<string, BlokKlasa> = {
   LANAC: 'lanac', CRITIC: 'kriticar', DATUM: 'datum', ZASTARJELO: 'zastarjelo', DEPLOY: 'deploy', GORAN: 'odluka',
 }
 /** Strojni kod na početku razloga: `<KLASA>: opis` (§3, „razlog počinje strojnim kodom”). */
-const KOD_KLASE = /^(PROLAZNO|KRITICAR|COVJEK|ODLUKA|LANAC|DATUM|DEPLOY|COMMIT|SUSTAV|SIGURNOST|NOVAC|VANJSKO|ZASTARJELO|NEPOZNATO)\s*:/
+// TASK-5959: `COMMIT:` NIJE strojni kod — klasa commit (koja smije zatvoriti zadatak) nastaje samo iz
+// točnog razloga vratara commita (SpawnFinalizer), ne iz prefiksa koji može napisati bilo tko.
+const KOD_KLASE = /^(PROLAZNO|KRITICAR|COVJEK|ODLUKA|LANAC|DATUM|DEPLOY|SUSTAV|SIGURNOST|NOVAC|VANJSKO|ZASTARJELO|NEPOZNATO)\s*:/
 
 /** Ime servisa iz „čeka restart <servis>” (deploy klasa); null kad ga nema. */
 export function servisIzRazloga(reason: string | null | undefined): string | null {
@@ -603,7 +605,9 @@ export const DEFAULT_BLOCKED_REVIEW_CONFIG: BlockedReviewConfig = {
   intervalMinutes: 60,
   // QA-5205 N2 / dizajn §12: `prolazno` tek nakon 48 h uživo za lanac i deploy bez incidenta.
   // TASK-070: `commit` zatvara samo uz dokaz iz gita, a povrat izvršitelju ide istim proračunom kao lanac.
-  klaseUzivo: ['lanac', 'deploy', 'commit'],
+  // TASK-5959: `commit` zatvara zadatke bez novog rada — uživo samo kad ga instalacija izričito uključi
+  // (config/stale-watchdog.json blocked.klaseUzivo), ne zadano (fail-closed).
+  klaseUzivo: ['lanac', 'deploy'],
   maxRedrive: 3,
   maxPustanjaPoProlazu: 3,
   maxUsdPoPustanju: 5,
@@ -1152,12 +1156,16 @@ export function provjeriCommit(
   const v = evaluateCommitClosure({
     taskId: id, tags: listaOznaka(t.tags), resultSummary: t.resultSummary ?? null, gitProof: refs, scopeTags: cfg.scopeTags,
   })
-  if (v.accept) {
-    const gdje = Array.from(new Set(v.refs.map(r => r.repo).filter(Boolean) as string[])).map(r => r.replace(HOME, '~'))
-    return { prihvaca: true, kod: v.code, refs: v.refs, razlog: `${v.code}: ${v.reason}${gdje.length ? ` u ${gdje.join(', ')}` : ''}`, uputa }
+  // TASK-5959 (sigurnosni pregled): zatvara SAMO commit pronađen u gitu (`findTaskCommits`, ima repo) —
+  // ne SHA prepisan iz result_summaryja, ne `text_only`/`not_in_scope` i ne isključen vratar. Sve ostalo
+  // vraća rad agentu s uputom (vrati-commit), ne zatvara.
+  const izGita = v.code === 'has_commit' ? v.refs.filter(r => r.via === 'repo' && !!r.repo) : []
+  if (izGita.length > 0) {
+    const gdje = Array.from(new Set(izGita.map(r => r.repo).filter(Boolean) as string[])).map(r => r.replace(HOME, '~'))
+    return { prihvaca: true, kod: v.code, refs: izGita, razlog: `${v.code}: ${v.reason}${gdje.length ? ` u ${gdje.join(', ')}` : ''}`, uputa }
   }
-  if (!shouldEnforceCommit(v, cfg)) {
-    return { prihvaca: true, kod: v.code, refs: [], razlog: `vratar commita više ne provodi (enabled=${cfg.enabled}, live=${cfg.live})`, uputa }
+  if (v.accept || !shouldEnforceCommit(v, cfg)) {
+    return { prihvaca: false, kod: v.code, refs: [], razlog: `${v.code}: nema commita iz gita s ${id.toUpperCase()} — zatvaranje bez dokaza iz gita ne ide automatski`, uputa }
   }
   const pregledano = expandRepos(cfg.repos).length
   return { prihvaca: false, kod: v.code, refs: [], razlog: `nema commita s ${id.toUpperCase()} (pregledano repozitorija: ${pregledano})`, uputa }

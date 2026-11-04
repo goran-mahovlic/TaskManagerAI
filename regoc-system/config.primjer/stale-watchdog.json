@@ -19,8 +19,7 @@
     "intervalMinutes": 60,
     "klaseUzivo": [
       "lanac",
-      "deploy",
-      "commit"
+      "deploy"
     ],
     "maxRedrive": 3,
     "maxPustanjaPoProlazu": 3,
