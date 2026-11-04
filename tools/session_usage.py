@@ -61,13 +61,23 @@ TM_ROOT = Path(os.environ.get("TM_HOME") or Path.home() / ".taskmanager")
 TM_DATA = TM_ROOT / "data"
 LOG_FILE = TM_DATA / "session_usage.jsonl"
 CACHE_FILE = TM_DATA / "session_usage.cache.json"
-# Mapa chat_id → {sessionId} za dojavu na Telegram; nema li je, dojava se preskače.
+# TASK-066: sesije razgovora vodi ploča u razgovor/sesije.json ("telegram:<chat>" → {sessionId}),
+# a šalje ih njezin izlazni pretinac (src/razgovor/IzlazniPretinac.ts, prolaz svakih 5 s) —
+# alat ne dira token ni config/telegram.json, samo preda stavku pretincu.
+RAZGOVOR_DIR = TM_DATA / "razgovor"
+RAZGOVOR_SESSIONS = Path(os.environ.get("TM_RAZGOVOR_SESIJE") or RAZGOVOR_DIR / "sesije.json")
+PRETINAC_DIR = Path(os.environ.get("TM_IZLAZNI_PRETINAC") or RAZGOVOR_DIR / "izlazni_pretinac")
+PRETINAC_OZNAKA = "session_usage"
+# Rezerva (stari raspored): mapa chat_id → {sessionId}; čita se samo ako sesije.json ne zna sesiju.
 SESSIONS_PATH = Path(os.environ.get("TM_TELEGRAM_SESSIONS") or TM_DATA / "chat_sessions.json")
-# Pošiljatelj: `<skripta> --chat <id> <tekst>`, zadaje se s TM_TELEGRAM_SEND. Bez njega je
-# ishod SKIP u TG_LOG-u, ne tihi pad (do 22.09.2026. slanje je šutke padalo na nestaloj skripti).
+# Stari vanjski pošiljatelj `<skripta> --chat <id> <tekst>` (TM_TELEGRAM_SEND) — samo ako je izričito
+# zadan i postoji; inače ide pretinac ploče.
 _SEND = os.environ.get("TM_TELEGRAM_SEND")
 REGOC_SEND = Path(_SEND) if _SEND else None
 TG_LOG = TM_DATA / "session_usage.telegram.log"
+# Zaštita od poplave: najviše jedna dojava po potezu razgovora (v. `_smije_dojaviti`).
+TG_STATE = TM_DATA / "session_usage.telegram.state.json"
+DOJAVA_RAZMAK_S = float(os.environ.get("TM_SESSION_USAGE_RAZMAK_S") or 20)
 ENDPOINT = "https://api.anthropic.com/v1/messages"
 PROBE_MODEL = "claude-haiku-4-5-20251001"  # najjeftiniji za probe
 BLOCK_THRESHOLD = 97.0  # ≥ ovo % sesije → zaustavi početak rada (UserPromptSubmit hook)
@@ -400,40 +410,127 @@ def _tg_log(line: str) -> None:
 
 
 def _chat_for_session(session_id: str):
-    """Vrati chat_id ako je session_id mapiran u chat_sessions.json, inače None."""
+    """Vrati (kanal, chat_id) za sesiju razgovora, inače None.
+
+    Prvo razgovor/sesije.json ploče (ključ "<kanal>:<chat>"), pa stari chat_sessions.json
+    (ključ je goli chat_id, kanal telegram). Agentske sesije ondje nisu → None → SKIP."""
     if not session_id:
         return None
     try:
+        m = json.loads(RAZGOVOR_SESSIONS.read_text(encoding="utf-8"))
+        for kljuc, meta in m.items():
+            if isinstance(meta, dict) and meta.get("sessionId") == session_id:
+                kanal, dvotocka, chat = str(kljuc).partition(":")
+                if dvotocka and chat:
+                    return kanal, chat
+    except Exception:
+        pass
+    try:
         m = json.loads(SESSIONS_PATH.read_text(encoding="utf-8"))
         for cid, meta in m.items():
-            if meta.get("sessionId") == session_id:
-                return int(cid)
+            if isinstance(meta, dict) and meta.get("sessionId") == session_id:
+                return "telegram", str(int(cid))
     except Exception:
         pass
     return None
 
 
-def send_telegram(text: str, session_id: str) -> None:
-    """Best-effort slanje na Telegram — SAMO ako je sesija mapirana na chat.
+def _smije_dojaviti(kljuc: str, potez: str) -> bool:
+    """Najviše jedna dojava po potezu: isti potez (zadnja korisnička poruka transkripta) se ne
+    dojavljuje dvaput, a ni bez oznake poteza ne ide više od jedne u DOJAVA_RAZMAK_S. Zapisuje stanje."""
+    sad = time.time()
+    try:
+        stanje = json.loads(TG_STATE.read_text(encoding="utf-8"))
+        if not isinstance(stanje, dict):
+            stanje = {}
+    except Exception:
+        stanje = {}
+    zadnje = stanje.get(kljuc) or {}
+    if potez and zadnje.get("potez") == potez:
+        return False
+    if sad - float(zadnje.get("ts") or 0) < DOJAVA_RAZMAK_S:
+        return False
+    stanje[kljuc] = {"ts": sad, "potez": potez}
+    try:
+        TG_STATE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = TG_STATE.with_suffix(f".tmp{os.getpid()}")
+        tmp.write_text(json.dumps(stanje, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, TG_STATE)
+    except Exception:
+        pass
+    return True
+
+
+def _potez_iz_transkripta(transcript_path: str) -> str:
+    """Oznaka poteza = uuid zadnje korisničke poruke u transkriptu (prazno ako se ne da pročitati)."""
+    if not transcript_path:
+        return ""
+    potez = ""
+    try:
+        with open(transcript_path, encoding="utf-8") as f:
+            for red in f:
+                if '"type":"user"' not in red.replace(" ", ""):
+                    continue
+                try:
+                    e = json.loads(red)
+                except ValueError:
+                    continue
+                sadrzaj = (e.get("message") or {}).get("content")
+                # rezultat alata je također "user" zapis — potez otvara samo pravi tekst
+                if isinstance(sadrzaj, list) and any(
+                        isinstance(x, dict) and x.get("type") == "tool_result" for x in sadrzaj):
+                    continue
+                potez = str(e.get("uuid") or potez)
+    except Exception:
+        return ""
+    return potez
+
+
+def _predaj_pretincu(chat: str, text: str) -> str:
+    """Stavka u obliku `Stavka` iz IzlazniPretinac.ts; dospijeva odmah. Vraća ID stavke."""
+    PRETINAC_DIR.mkdir(parents=True, exist_ok=True)
+    t = int(time.time() * 1000)
+    sid = f"{t}-su{os.urandom(3).hex()}"
+    stavka = {"id": sid, "chatId": chat, "tekst": text, "oznaka": PRETINAC_OZNAKA,
+              "nastala": t, "pokusaji": 0, "sljedeciPokusaj": t}
+    put = PRETINAC_DIR / f"{sid}.json"
+    tmp = PRETINAC_DIR / f"{sid}.json.tmp"   # pretinac čita samo *.json → pola zapisa se ne vidi
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(stavka, f, ensure_ascii=False)
+    os.replace(tmp, put)
+    return sid
+
+
+def send_telegram(text: str, session_id: str, potez: str = "") -> None:
+    """Best-effort dojava u chat — SAMO ako je sesija mapirana na telegramski chat razgovora.
+    Ide kroz izlazni pretinac ploče (ili stari TM_TELEGRAM_SEND ako je izričito zadan).
     Ishod (OK/SKIP/FAIL) upisuje u TG_LOG radi provjere. Nikad ne baca."""
     stamp = datetime.now(timezone.utc).isoformat()
-    chat = _chat_for_session(session_id)
-    if REGOC_SEND is None or not REGOC_SEND.exists():
-        _tg_log(f"{stamp} SKIP nema pošiljatelja {REGOC_SEND} (postavi TM_TELEGRAM_SEND)")
-        return
-    if chat is None:
+    meta = _chat_for_session(session_id)
+    if meta is None:
         _tg_log(f"{stamp} SKIP session={session_id or '?'} (nije mapirana na chat)")
         return
+    kanal, chat = meta
+    if kanal != "telegram":
+        _tg_log(f"{stamp} SKIP session={session_id} kanal={kanal} (dojava samo za telegram)")
+        return
+    if not _smije_dojaviti(f"{kanal}:{chat}", potez):
+        _tg_log(f"{stamp} SKIP chat={chat} (dojava za ovaj potez je već poslana)")
+        return
     try:
-        import subprocess
-        r = subprocess.run(
-            ["/usr/bin/python3", str(REGOC_SEND), "--chat", str(chat), text],
-            capture_output=True, text=True, timeout=40)
-        if r.returncode == 0:
-            _tg_log(f"{stamp} OK chat={chat} :: {r.stdout.strip()}")
-        else:
-            _tg_log(f"{stamp} FAIL chat={chat} rc={r.returncode} :: "
-                    f"{r.stdout.strip()} | {r.stderr.strip()}")
+        if REGOC_SEND is not None and REGOC_SEND.exists():
+            r = subprocess.run(
+                ["/usr/bin/python3", str(REGOC_SEND), "--chat", chat, text],
+                capture_output=True, text=True, timeout=40)
+            if r.returncode == 0:
+                _tg_log(f"{stamp} OK chat={chat} :: {r.stdout.strip()}")
+            else:
+                _tg_log(f"{stamp} FAIL chat={chat} rc={r.returncode} :: "
+                        f"{r.stdout.strip()} | {r.stderr.strip()}")
+            return
+        sid = _predaj_pretincu(chat, text)
+        _tg_log(f"{stamp} OK chat={chat} :: predano izlaznom pretincu ploče ({sid})")
     except Exception as ex:
         _tg_log(f"{stamp} ERROR chat={chat} :: {type(ex).__name__}: {ex}")
 
@@ -448,7 +545,7 @@ def _oneline(e: dict) -> str:
             f"reset sesije {_rel(e['session_reset_at'])}{warn}")
 
 
-def hook_stop(session_id: str = "") -> None:
+def hook_stop(session_id: str = "", potez: str = "") -> None:
     """Stop hook: nakon svake poruke prikaži stanje sesije u TUI-u (systemMessage)
     i pošalji ga na Telegram (ako je sesija mapirana). Fail-open."""
     try:
@@ -458,7 +555,7 @@ def hook_stop(session_id: str = "") -> None:
         msg = _oneline(entry)
     except Exception as ex:
         msg = f"📊 Stanje sesije: nedostupno ({type(ex).__name__})"
-    send_telegram(msg, session_id)               # best-effort na Telegram + upis u TG_LOG
+    send_telegram(msg, session_id, potez)        # best-effort na Telegram + upis u TG_LOG
     print(json.dumps({"systemMessage": msg, "suppressOutput": True}, ensure_ascii=False))
 
 
@@ -508,14 +605,15 @@ def main() -> None:
             raw = sys.stdin.read()  # isprazni stdin (da writer ne dobije SIGPIPE)
         except Exception:
             pass
-        session_id = ""
+        ulaz: dict = {}
         try:
             if raw.strip():
-                session_id = (json.loads(raw) or {}).get("session_id", "") or ""
+                ulaz = json.loads(raw) or {}
         except Exception:
-            session_id = ""
+            ulaz = {}
+        session_id = str(ulaz.get("session_id", "") or "")
         if mode == "stop":
-            hook_stop(session_id)
+            hook_stop(session_id, _potez_iz_transkripta(str(ulaz.get("transcript_path") or "")))
         elif mode == "prompt":
             hook_prompt(session_id)
         return

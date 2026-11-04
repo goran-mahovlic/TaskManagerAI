@@ -1,0 +1,121 @@
+/**
+ * TASK-066: dojava potrošnje (`session_usage.py --hook stop`) ide u chat kroz izlazni pretinac
+ * ploče, a sesija → chat čita se iz `razgovor/sesije.json` (stari `chat_sessions.json` je rezerva).
+ * Najviše jedna dojava po potezu; nemapirane (agentske) sesije ostaju SKIP.
+ */
+import { describe, expect, test, afterAll } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import os from 'os'
+import { IzlazniPretinac } from '../src/razgovor/IzlazniPretinac'
+
+const privremene: string[] = []
+function privremenaMapa(): string { const d = mkdtempSync(join(os.tmpdir(), 'tm-su-dojava-')); privremene.push(d); return d }
+afterAll(() => { for (const d of privremene) rmSync(d, { recursive: true, force: true }) })
+
+const SKRIPTA = join(import.meta.dir, '..', 'tools', 'session_usage.py')
+const TEKST = '📊 Sesija (5h): 41% · Tjedan (7d): 12% · reset sesije za 2h 3min'
+
+/** Pozove `send_telegram` iz skripte pod `TM_HOME=home` (bez mreže, bez tokena). */
+function posalji(home: string, sessionId: string, potez = '', env: Record<string, string> = {}): void {
+  const kod = [
+    'import importlib.util, sys',
+    `spec = importlib.util.spec_from_file_location("su", ${JSON.stringify(SKRIPTA)})`,
+    'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
+    'm.send_telegram(sys.argv[1], sys.argv[2], sys.argv[3])',
+  ].join('\n')
+  const r = Bun.spawnSync(['python3', '-c', kod, TEKST, sessionId, potez], {
+    env: { PATH: process.env.PATH ?? '', HOME: '/nepostojeci', TM_HOME: home, ...env },
+  })
+  if (r.exitCode !== 0) throw new Error(r.stderr.toString())
+}
+
+function pripremi(): { home: string; pretinac: string } {
+  const home = privremenaMapa()
+  const razgovor = join(home, 'data', 'razgovor')
+  mkdirSync(razgovor, { recursive: true })
+  writeFileSync(join(razgovor, 'sesije.json'), JSON.stringify({
+    'telegram:-1001234567890': { sessionId: 'ses-grupa', zadnjiMs: 1, teme: [] },
+    'konzola:lokalno': { sessionId: 'ses-konzola', zadnjiMs: 1, teme: [] },
+  }))
+  return { home, pretinac: join(razgovor, 'izlazni_pretinac') }
+}
+
+const stavke = (dir: string) => existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')) : []
+const log = (home: string) => readFileSync(join(home, 'data', 'session_usage.telegram.log'), 'utf8')
+
+describe('session_usage — dojava kroz izlazni pretinac ploče', () => {
+  test('sesija iz razgovor/sesije.json → jedna stavka u pretincu, log OK', () => {
+    const { home, pretinac } = pripremi()
+    posalji(home, 'ses-grupa', 'potez-1')
+    const imena = stavke(pretinac)
+    expect(imena.length).toBe(1)
+    const s = JSON.parse(readFileSync(join(pretinac, imena[0]!), 'utf8'))
+    expect(s.chatId).toBe('-1001234567890')
+    expect(s.tekst).toBe(TEKST)
+    expect(s.pokusaji).toBe(0)
+    expect(s.sljedeciPokusaj).toBeLessThanOrEqual(Date.now())
+    expect(log(home)).toContain('OK chat=-1001234567890 :: predano izlaznom pretincu')
+    expect(log(home)).not.toContain('TM_TELEGRAM_SEND')
+  })
+
+  test('pretinac ploče stavku isporučuje u chat (isti oblik kao IzlazniPretinac)', async () => {
+    const { home, pretinac } = pripremi()
+    posalji(home, 'ses-grupa', 'potez-1')
+    const poslano: [string, string][] = []
+    const p = new IzlazniPretinac({ dir: pretinac })
+    const r = await p.obradi(async (c, t) => { poslano.push([c, t]); return true }, async () => true)
+    expect(r.poslano).toBe(1)
+    expect(poslano).toEqual([['-1001234567890', TEKST]])
+    expect(stavke(pretinac).length).toBe(0)
+  })
+
+  test('najviše jedna dojava po potezu (isti potez i rafal bez oznake poteza)', () => {
+    const { home, pretinac } = pripremi()
+    posalji(home, 'ses-grupa', 'potez-1')
+    posalji(home, 'ses-grupa', 'potez-1')
+    posalji(home, 'ses-grupa', '')
+    expect(stavke(pretinac).length).toBe(1)
+    expect(log(home)).toContain('SKIP chat=-1001234567890 (dojava za ovaj potez je već poslana)')
+    // novi potez nakon razmaka prolazi
+    posalji(home, 'ses-grupa', 'potez-2', { TM_SESSION_USAGE_RAZMAK_S: '0' })
+    expect(stavke(pretinac).length).toBe(2)
+  })
+
+  test('agentska (nemapirana) sesija i ne-telegram kanal ostaju SKIP', () => {
+    const { home, pretinac } = pripremi()
+    posalji(home, 'agent-sesija', 'p')
+    posalji(home, 'ses-konzola', 'p')
+    posalji(home, '', 'p')
+    expect(stavke(pretinac).length).toBe(0)
+    expect(log(home)).toContain('SKIP session=agent-sesija (nije mapirana na chat)')
+    expect(log(home)).toContain('SKIP session=ses-konzola kanal=konzola')
+  })
+
+  test('stari chat_sessions.json je rezerva kad sesije.json ne zna sesiju', () => {
+    const { home, pretinac } = pripremi()
+    writeFileSync(join(home, 'data', 'chat_sessions.json'), JSON.stringify({ '-100777': { sessionId: 'ses-stara' } }))
+    posalji(home, 'ses-stara', 'p')
+    const imena = stavke(pretinac)
+    expect(imena.length).toBe(1)
+    expect(JSON.parse(readFileSync(join(pretinac, imena[0]!), 'utf8')).chatId).toBe('-100777')
+  })
+
+  test('--hook stop: oznaka poteza iz transkripta (rezultat alata ne otvara novi potez)', () => {
+    const { home } = pripremi()
+    const tr = join(home, 't.jsonl')
+    writeFileSync(tr, [
+      JSON.stringify({ type: 'user', uuid: 'u-1', message: { content: 'pitanje' } }),
+      JSON.stringify({ type: 'assistant', uuid: 'a-1', message: { content: [] } }),
+      JSON.stringify({ type: 'user', uuid: 'u-2', message: { content: [{ type: 'tool_result', content: 'x' }] } }),
+    ].join('\n') + '\n')
+    const kod = [
+      'import importlib.util',
+      `spec = importlib.util.spec_from_file_location("su", ${JSON.stringify(SKRIPTA)})`,
+      'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
+      `print(m._potez_iz_transkripta(${JSON.stringify(tr)}) + "|" + m._potez_iz_transkripta("/nema"))`,
+    ].join('\n')
+    const r = Bun.spawnSync(['python3', '-c', kod], { env: { PATH: process.env.PATH ?? '', TM_HOME: home } })
+    expect(r.stdout.toString().trim()).toBe('u-1|')
+  })
+})
