@@ -39,7 +39,10 @@ export function provjeriDokument(putanja: string, o: ProvjeraOpcije): { ok: true
     return { ok: false, razlog: 'izvan dopuštene mape' }
   }
   const ime = basename(stvarna)
-  if (ZABRANJENA_IMENA.has(ime) || ime.endsWith('.env') || stvarna.split(sep).includes('.ssh')) {
+  // TASK-6023: ~/app/tmp je sad dopušten — ključevi i git povijest ostaju zabranjeni i ondje.
+  const dijelovi = stvarna.split(sep)
+  if (ZABRANJENA_IMENA.has(ime) || ime.endsWith('.env') || dijelovi.includes('.ssh') || dijelovi.includes('.git') ||
+    /\.(?:pem|key|p12|pfx|keystore|jks)$/i.test(ime) || /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?$/.test(ime)) {
     return { ok: false, razlog: 'datoteka je na listi zabrane' }
   }
   let st

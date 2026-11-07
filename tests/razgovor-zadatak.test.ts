@@ -382,6 +382,8 @@ describe('TASK-6023 — najava budućeg slanja (prepoznavanje)', () => {
 })
 
 describe('TASK-6023 — nastavak iste sesije', () => {
+  // Mape ~/app/tmp vrijede samo za potez dopuštenih ljudi (ovlasti iznad citanje).
+  const okolinaRad: typeof okolina = (o = {}, d = {}, pr) => okolina({ ovlasti: 'rad', ...o }, d, pr)
   const v6 = () => {
     const dir = join(mapa, 'home', 'app', 'tmp', 'projekti', 'Kuca-SweetHome3D')
     mkdirSync(dir, { recursive: true })
@@ -391,7 +393,7 @@ describe('TASK-6023 — nastavak iste sesije', () => {
 
   test('SEND_DOC iz ~/app/tmp/projekti se šalje (zadano uključeno)', async () => {
     const put = v6()
-    const o = okolina()
+    const o = okolinaRad()
     o.izv.odgovori = [{ resultText: `Evo v6.\n[[SEND_DOC: ${put} | v6]]` }]
     o.r.primi(por(), o.kanal)
     await o.r.mirno()
@@ -399,11 +401,33 @@ describe('TASK-6023 — nastavak iste sesije', () => {
     expect(o.izv.zahtjevi.length).toBe(1)
   })
 
+  test('na razini citanje ~/app/tmp NIJE dopušten (svatko tko proziva bota)', async () => {
+    const put = v6()
+    const o = okolina()
+    o.izv.odgovori = [{ resultText: `[[SEND_DOC: ${put} | v6]]` }, { resultText: 'Ne mogu.' }]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.kanal.dokumenti).toEqual([])
+    expect(o.kanal.tekstovi.join('\n')).toContain('izvan dopuštene mape')
+  })
+
+  test('lista zabrane vrijedi i u ~/app/tmp (ključevi, git)', async () => {
+    const dir = join(mapa, 'home', 'app', 'tmp', 'projekti', 'p')
+    mkdirSync(join(dir, '.git'), { recursive: true })
+    for (const f of ['server.pem', 'id_ed25519', join('.git', 'config')]) writeFileSync(join(dir, f), 'x')
+    const o = okolinaRad()
+    o.izv.odgovori = [{ resultText: ['server.pem', 'id_ed25519', join('.git', 'config')].map(f => `[[SEND_DOC: ${join(dir, f)} | x]]`).join('\n') }, { resultText: 'Ne.' }]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.kanal.dokumenti).toEqual([])
+    expect(o.kanal.tekstovi.join('\n').match(/na listi zabrane/g)?.length).toBe(3)
+  })
+
   test('SEND_DOC iz ~/app/tmp/zadaci se šalje', async () => {
     const dir = join(mapa, 'home', 'app', 'tmp', 'zadaci', 'TASK-1_render')
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'kupaona.png'), 'png')
-    const o = okolina()
+    const o = okolinaRad()
     o.izv.odgovori = [{ resultText: `[[SEND_DOC: ${join(dir, 'kupaona.png')} | render]]` }]
     o.r.primi(por(), o.kanal)
     await o.r.mirno()
@@ -412,7 +436,7 @@ describe('TASK-6023 — nastavak iste sesije', () => {
 
   test('postavka dokumentiTmp=false: odbijeno, poruka nosi ime datoteke i dopuštene mape', async () => {
     const put = v6()
-    const o = okolina({ dokumentiTmp: false })
+    const o = okolinaRad({ dokumentiTmp: false })
     o.izv.odgovori = [{ resultText: `[[SEND_DOC: ${put} | v6]]` }, { resultText: 'Ne mogu poslati v6.' }]
     o.r.primi(por(), o.kanal)
     await o.r.mirno()
@@ -426,7 +450,7 @@ describe('TASK-6023 — nastavak iste sesije', () => {
 
   test('odbijen SEND_DOC → nastavak iste sesije s razlogom; ispravljena oznaka se pošalje', async () => {
     const put = v6()
-    const o = okolina({ dokumentiTmp: false })
+    const o = okolinaRad({ dokumentiTmp: false })
     const { radniDirRazgovora } = await import('../src/razgovor/Ovlasti')
     const dir = radniDirRazgovora(join(mapa, 'radni'), { korijen: join(mapa, 'razgovor'), home: join(mapa, 'home'), tmHome: join(mapa, 'tm'), kanal: 'telegram', chatId: '-511' }).dir
     mkdirSync(dir, { recursive: true })
@@ -450,7 +474,7 @@ describe('TASK-6023 — nastavak iste sesije', () => {
   test('odgovor s najavom bez dokumenta → JEDAN nastavak (--resume), korisnik dobije samo konačni odgovor', async () => {
     const put = v6()
     const logovi: string[] = []
-    const o = okolina({}, { log: r => logovi.push(r) })
+    const o = okolinaRad({}, { log: r => logovi.push(r) })
     o.izv.odgovori = [
       { resultText: 'Renderi još traju… Čekam da završe pa šaljem v6.' },
       { resultText: `Evo v6.\n[[SEND_DOC: ${put} | v6]]` },
@@ -470,7 +494,7 @@ describe('TASK-6023 — nastavak iste sesije', () => {
   })
 
   test('najviše 1 nastavak: ponovljena najava → vidljiva napomena, ne tišina', async () => {
-    const o = okolina()
+    const o = okolinaRad()
     o.izv.odgovori = [
       { resultText: 'Čekam da svih 5 kadrova završi pa šaljem v6.' },
       { resultText: 'Još uvijek čekam render, javit ću kad završi.' },
@@ -487,7 +511,7 @@ describe('TASK-6023 — nastavak iste sesije', () => {
 
   test('nastavak poštuje rok poteza: premalo vremena → bez nastavka, ali s napomenom', async () => {
     let t = Date.parse('2026-11-07T18:47:00Z')
-    const o = okolina({ rokSek: 60 }, { sat: () => t })
+    const o = okolinaRad({ rokSek: 60 }, { sat: () => t })
     const run = o.izv.run.bind(o.izv)
     o.izv.run = async (req: ExecRequest) => { t += 50_000; return run(req) }
     o.izv.odgovori = [{ resultText: 'Renderi još traju, šaljem kad završe.' }]
@@ -499,7 +523,7 @@ describe('TASK-6023 — nastavak iste sesije', () => {
 
   test('rok nastavka = ostatak roka poteza', async () => {
     let t = Date.parse('2026-11-07T18:47:00Z')
-    const o = okolina({ rokSek: 300 }, { sat: () => t })
+    const o = okolinaRad({ rokSek: 300 }, { sat: () => t })
     const run = o.izv.run.bind(o.izv)
     o.izv.run = async (req: ExecRequest) => { t += 100_000; return run(req) }
     o.izv.odgovori = [{ resultText: 'Čekam render pa šaljem v6.' }, { resultText: 'Render nije gotov.' }]
@@ -511,7 +535,7 @@ describe('TASK-6023 — nastavak iste sesije', () => {
 
   test('najava UZ poslan dokument → bez nastavka', async () => {
     const put = v6()
-    const o = okolina()
+    const o = okolinaRad()
     o.izv.odgovori = [{ resultText: `Evo v6. Javit ću kad završi HIGH render.\n[[SEND_DOC: ${put} | v6]]` }]
     o.r.primi(por(), o.kanal)
     await o.r.mirno()

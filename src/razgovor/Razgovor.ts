@@ -400,9 +400,6 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
     const rd = radniDirRazgovora(s.radniDir, { korijen: d.korijen, home: d.home, tmHome: d.tmHome, kanal: p.kanal, chatId: p.chatId })
     if (rd.upozorenje) log(`[razgovor] ${c.kljuc}: ${rd.upozorenje}`)
     const radniDir = rd.dir
-    // TASK-6023: modeli i renderi žive u ~/app/tmp/projekti i ~/app/tmp/zadaci (CLAUDE.md pr. 26).
-    const mapeTmp = s.dokumentiTmp ? [join(d.home, 'app', 'tmp', 'projekti'), join(d.home, 'app', 'tmp', 'zadaci')] : []
-    const dodatneMape = [...(d.dokumentiMape || []), ...(d.dokumentiMapeChata?.(p.kanal, p.chatId) || []), ...mapeTmp]
     const tekst = spoji(stavke)
     const cistiTekst = stavke.map(x => x.p.tekst).join(' ').replace(/\s+/g, ' ').trim()
 
@@ -503,6 +500,11 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
       log(`[razgovor] ${c.kljuc}: model ${specPoteza(s)} (${cilj.izvrsitelj} CLI) — ovlasti ${ovlasti} → citanje`)
       ovlasti = 'citanje'
     }
+    // TASK-6023: modeli i renderi žive u ~/app/tmp/projekti i ~/app/tmp/zadaci (CLAUDE.md pr. 26) —
+    // samo za potez dopuštenih ljudi (ovlasti iznad `citanje`): inače bi svatko tko proziva bota
+    // mogao tražiti bilo koju datoteku iz radnih mapa svih zadataka.
+    const mapeTmp = s.dokumentiTmp && ovlasti !== 'citanje' ? [join(d.home, 'app', 'tmp', 'projekti'), join(d.home, 'app', 'tmp', 'zadaci')] : []
+    const dodatneMape = [...(d.dokumentiMape || []), ...(d.dokumentiMapeChata?.(p.kanal, p.chatId) || []), ...mapeTmp]
     // TASK-5509: nalog čovjeka za slanje pošte preko ploče — samo ljudski potez na `puno` (svi
     // pošiljatelji dopušteni, nijedna bot-poruka); vezan uz chat i pošiljatelja, rok = rok poteza.
     const nalog = ovlasti === 'puno' && !botPotez && d.nalozi
