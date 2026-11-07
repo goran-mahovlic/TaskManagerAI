@@ -1,3 +1,13 @@
+## 2026-11-07 — naredba `sh3d`: SweetHome3D 7.6.1 bez zaslona kao značajka čvora (TASK-6015)
+
+- Novo: `scripts/sh3d` + `tools/sh3d/Sh3dTool3.java` — učitaj `.sh3d` pravim SH3D kodom i ispiši sadržaj
+  (sobe, teksture, sokl, svjetla, pločice, vrata), renderiraj kadrove SunFlow PhotoRendererom (`-Dj3d.rend=noop`).
+- `scripts/instaliraj-sh3d.sh`: idempotentno, `--suho`; Temurin JDK 17.0.21+9 i SH3D 7.6.1 iz izvornog zipa
+  (Linux izdanja 7.6.1 nema), oba uz sha256; proba = ispis + render 80×50 LOW probne kuće iz SH3D-ovih testova.
+- Izmjereno: 7.6.1 iz izvora daje isti ispis kao službeni 7.5 (54/54 redaka) i isti render (0,0012 % piksela, ≤ 1/255);
+  node-A: instalacija 95 s, render 1280×800 LOW 16,8 s.
+- Testovi: `tools/sh3d/tests/test_sh3d.py` (5; dva traže `TM_SH3D_TEST_DOM` = stvarnu instalaciju).
+
 ## 2026-10-22 — petlja orkestratora u procesu ploče: gumb Pokreni/Zaustavi (bez terminala) (PR #3, Marko Filipović, 15. 10. 2026.)
 
 - Novo: Config → Orkestrator → red „Petlja u procesu ploče". **Pokreni** vrti istu petlju

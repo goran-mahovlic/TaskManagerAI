@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# sh3d — SweetHome3D bez zaslona (TASK-6015): učita .sh3d pravim SH3D kodom (dokaz da se otvara),
+# ispiše sadržaj i renderira kadrove SH3D-ovim SunFlow PhotoRendererom (bez GPU-a i Blendera).
+#   sh3d kuca.sh3d                                                  # ispis: sobe, teksture, sokli, svjetla, vrata
+#   sh3d kuca.sh3d render 1280 800 LOW out.png,x,y,z,tx,ty,pitch,fov [out2.png,...]
+# Kamera: točka (x, y, z) u cm plana gleda prema (tx, ty); pitch i fov u radijanima; LOW za pregled, HIGH za završni.
+# Svojstva rendera (-D…) idu kroz SH3D_JOPTS (stari naziv JOPTS i dalje radi), npr.
+#   SH3D_JOPTS="-Ddopuna=0 -Dsnaga=0.25 -Dsakrij=Wardrobe" sh3d kuca.sh3d render …
+# Okolina: TM_SH3D_DOM (zadano ~/.local/share/regoc-sh3d), TM_SH3D_XMX (zadano 3g), TM_SH3D_TMP.
+# Postavlja ga scripts/instaliraj-sh3d.sh; upute i zamke: tools/sh3d/README.md.
+set -euo pipefail
+PAKET="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+DOM="${TM_SH3D_DOM:-$HOME/.local/share/regoc-sh3d}"
+if [ ! -f "$DOM/okolina.env" ]; then
+  echo "sh3d: nije instaliran ($DOM) — pokreni $PAKET/scripts/instaliraj-sh3d.sh" >&2
+  exit 3
+fi
+# shellcheck source=/dev/null
+. "$DOM/okolina.env"          # SH3D_JAVA, SH3D_CP, SH3D_CLS
+[ $# -ge 1 ] || { sed -n '2,10p' "$0"; exit 2; }
+# java.io.tmpdir izvan /tmp: SunFlow i jar pišu privremene datoteke, a /tmp je na nekim strojevima mali tmpfs
+TMPD="${TM_SH3D_TMP:-$DOM/tmp}"; mkdir -p "$TMPD"
+# shellcheck disable=SC2086
+exec "$SH3D_JAVA" -Xmx"${TM_SH3D_XMX:-3g}" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 \
+  -Djava.awt.headless=true -Dj3d.rend=noop -Djava.io.tmpdir="$TMPD" ${SH3D_JOPTS:-${JOPTS:-}} \
+  -cp "$SH3D_CLS:$SH3D_CP" Sh3dTool3 "$@"

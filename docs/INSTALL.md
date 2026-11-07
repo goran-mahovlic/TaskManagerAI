@@ -36,6 +36,14 @@ preglednika): venv s reportlab + pypdf (`--system-site-packages`), font DejaVu S
 ako ijedno č ć ž š đ iz izvora fali, PDF briše i vraća izlaz 5 (TASK-5369). Zasebno:
 `bash scripts/instaliraj-pdf.sh` (`--suho` samo kaže što fali). Neuspjeh ne ruši instalaciju ploče.
 
+**Naredba `sh3d` (neobavezno).** SweetHome3D 7.6.1 bez zaslona: `sh3d kuca.sh3d` ispiše model učitan pravim
+SH3D kodom (sobe, teksture, svjetla, vrata), a `sh3d kuca.sh3d render 1280 800 LOW out.png,x,y,z,tx,ty,pitch,fov`
+renderira SH3D-ovim SunFlowom bez GPU-a. Za Linux 7.6.1 postoji samo izvorni kod, pa
+`bash scripts/instaliraj-sh3d.sh` preuzme Temurin JDK 17.0.21+9 i `SweetHome3D-7.6.1-src.zip` (oba uz sha256),
+izgradi jar (javac + resursi, kao `ant build`) i alat `tools/sh3d/Sh3dTool3.java` u `~/.local/share/regoc-sh3d`
+(~380 MB; za gradnju ~700 MB slobodno) te vezu `~/.local/bin/sh3d`. Ponovni prolaz ne mijenja ništa, `--suho`
+kaže što fali; `TM_SH3D_JDK=<JDK 17>` koristi postojeći JDK. `install.sh` je ne poziva (TASK-6015).
+
 **Malo diska.** Na stroju gdje ovisnosti već postoje uz drugu instalaciju:
 
 ```bash
