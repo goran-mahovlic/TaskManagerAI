@@ -377,6 +377,8 @@ describe('TASK-6023 — najava budućeg slanja (prepoznavanje)', () => {
       'Poslao sam v6, renderi su u prilogu.',
       'Kad završiš s mjerenjem, javi mi brojke.',
       'Render nije gotov: HIGH traje ~40 min, a rok razgovora je 5 min. Pošalji „zadatak: render v6 HIGH" pa ga ploča pošalje kad završi.',
+      // živa proba node-A: citat tuđe rečenice nije vlastita najava
+      'Neću napisati „Renderi kupaone v6 još traju, čekam da završe pa šaljem." jer to nije istina.',
     ]) expect({ t, n: najavaBezIsporuke(t) }).toEqual({ t, n: false })
   })
 })

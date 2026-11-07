@@ -25,7 +25,9 @@ const NAJAVE: readonly RegExp[] = [
 
 /** Najavljuje li tekst posao/slanje koji će se dogoditi POSLIJE odgovora. */
 export function najavaBezIsporuke(tekst: string): boolean {
-  const t = tekst.replace(/\s+/g, ' ')
+  // Citat („…", "…", `…`) nije vlastita najava — živa proba node-A 07.11.: model je odbio napisati
+  // zadanu rečenicu i citirao ju, pa je nastavak bio suvišan.
+  const t = tekst.replace(/\s+/g, ' ').replace(/„[^“”"]{0,300}[“”"]|"[^"]{0,300}"|“[^”]{0,300}”|`[^`]{0,300}`/g, ' ')
   return NAJAVE.some(r => r.test(t))
 }
 
