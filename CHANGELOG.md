@@ -5,8 +5,13 @@
 - `scripts/instaliraj-sh3d.sh`: idempotentno, `--suho`; Temurin JDK 17.0.21+9 i SH3D 7.6.1 iz izvornog zipa
   (Linux izdanja 7.6.1 nema), oba uz sha256; proba = ispis + render 80×50 LOW probne kuće iz SH3D-ovih testova.
 - Izmjereno: 7.6.1 iz izvora daje isti ispis kao službeni 7.5 (54/54 redaka) i isti render (0,0012 % piksela, ≤ 1/255);
-  node-A: instalacija 95 s, render 1280×800 LOW 16,8 s.
-- Testovi: `tools/sh3d/tests/test_sh3d.py` (5; dva traže `TM_SH3D_TEST_DOM` = stvarnu instalaciju).
+  node-A: instalacija 95 s (bez biblioteka).
+- Pregled je zadano: `sh3d kuca.sh3d pregled kadar` = 800×450 LOW; HIGH ili > 360 000 px `sh3d` odbija (izlaz 4) bez
+  `SH3D_PUNI=1`; `SH3D_GI=1` = odbijeno svjetlo (path GI). Mjereno satom drugog stroja (sat VM-a kasni ~10×):
+  node-A pregled 27,9 s, s GI 963 s.
+- Katalog 3D modela: instalacija dodaje 8 službenih besplatnih biblioteka 1.9.3 (sha256, ~190 MB, `furniture/`);
+  `sh3d katalog trazi|kategorije|izvadi` (`tools/sh3d/katalog.py`) — 1688 modela u 12 kategorija.
+- Testovi: `tools/sh3d/tests/test_sh3d.py` (16; dva traže `TM_SH3D_TEST_DOM` = stvarnu instalaciju).
 
 ## 2026-10-22 — petlja orkestratora u procesu ploče: gumb Pokreni/Zaustavi (bez terminala) (PR #3, Marko Filipović, 15. 10. 2026.)
 

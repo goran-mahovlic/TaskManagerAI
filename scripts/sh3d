@@ -1,26 +1,63 @@
 #!/usr/bin/env bash
 # sh3d — SweetHome3D bez zaslona (TASK-6015): učita .sh3d pravim SH3D kodom (dokaz da se otvara),
-# ispiše sadržaj i renderira kadrove SH3D-ovim SunFlow PhotoRendererom (bez GPU-a i Blendera).
-#   sh3d kuca.sh3d                                                  # ispis: sobe, teksture, sokli, svjetla, vrata
-#   sh3d kuca.sh3d render 1280 800 LOW out.png,x,y,z,tx,ty,pitch,fov [out2.png,...]
-# Kamera: točka (x, y, z) u cm plana gleda prema (tx, ty); pitch i fov u radijanima; LOW za pregled, HIGH za završni.
+# ispiše sadržaj i renderira PREGLEDNE kadrove SH3D-ovim SunFlow PhotoRendererom (bez GPU-a i Blendera).
+#   sh3d kuca.sh3d                                          # ispis: sobe, teksture, sokli, svjetla, vrata
+#   sh3d kuca.sh3d pregled out.png,x,y,z,tx,ty,pitch,fov    # pregled 800×450 LOW (zadano; SH3D_PREGLED=ŠxV)
+#   sh3d kuca.sh3d render 640 360 LOW out.png,…             # vlastita veličina, ali samo u granicama pregleda
+#   sh3d katalog trazi radiator | kategorije | izvadi <id> <mapa>   # katalog 3D modela (tools/sh3d/katalog.py)
+# Kamera: točka (x, y, z) u cm plana gleda prema (tx, ty); pitch i fov u radijanima.
+# PREGLED = LOW i najviše 800×450 piksela (360 000). HIGH ili veći kadar je PUNI render: radi se samo na
+# izričit nalog vlasnika i na drugom stroju, ne na čvoru za doradu — traži SH3D_PUNI=1 i javi upozorenje.
+# SH3D_GI=1: odbijeno svjetlo (path GI) da bijeli strop ne bude taman — sporo (pregled 800×450 > 10 min na 4 jezgre).
 # Svojstva rendera (-D…) idu kroz SH3D_JOPTS (stari naziv JOPTS i dalje radi), npr.
-#   SH3D_JOPTS="-Ddopuna=0 -Dsnaga=0.25 -Dsakrij=Wardrobe" sh3d kuca.sh3d render …
+#   SH3D_JOPTS="-Ddopuna=0 -Dsnaga=0.25 -Dsakrij=Wardrobe" sh3d kuca.sh3d pregled …
 # Okolina: TM_SH3D_DOM (zadano ~/.local/share/regoc-sh3d), TM_SH3D_XMX (zadano 3g), TM_SH3D_TMP.
 # Postavlja ga scripts/instaliraj-sh3d.sh; upute i zamke: tools/sh3d/README.md.
 set -euo pipefail
 PAKET="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 DOM="${TM_SH3D_DOM:-$HOME/.local/share/regoc-sh3d}"
+PREGLED_PX=360000
+if [ $# -ge 1 ] && [ "$1" = katalog ]; then
+  shift; TM_SH3D_DOM="$DOM" exec python3 "$PAKET/tools/sh3d/katalog.py" "$@"
+fi
 if [ ! -f "$DOM/okolina.env" ]; then
   echo "sh3d: nije instaliran ($DOM) — pokreni $PAKET/scripts/instaliraj-sh3d.sh" >&2
   exit 3
 fi
 # shellcheck source=/dev/null
 . "$DOM/okolina.env"          # SH3D_JAVA, SH3D_CP, SH3D_CLS
-[ $# -ge 1 ] || { sed -n '2,10p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,14p' "$0"; exit 2; }
+DATOTEKA="$1"; shift
+ARGS=()
+if [ $# -ge 1 ] && [ "$1" = pregled ]; then
+  shift; [ $# -ge 1 ] || { echo "sh3d: pregled treba bar jedan kadar out.png,x,y,z,tx,ty,pitch,fov" >&2; exit 2; }
+  V="${SH3D_PREGLED:-800x450}"; ARGS=(render "${V%x*}" "${V#*x}" LOW "$@")
+elif [ $# -ge 1 ] && [ "$1" = render ]; then
+  ARGS=("$@")
+elif [ $# -ge 1 ]; then
+  echo "sh3d: nepoznata naredba '$1' (pregled | render | katalog)" >&2; exit 2
+fi
+if [ "${#ARGS[@]}" -ge 4 ]; then
+  W="${ARGS[1]}"; H="${ARGS[2]}"; Q="${ARGS[3]}"
+  case "$W$H" in *[!0-9]*|'') echo "sh3d: širina i visina moraju biti brojevi" >&2; exit 2 ;; esac
+  if [ "$Q" != LOW ] || [ $((W * H)) -gt $PREGLED_PX ]; then
+    if [ "${SH3D_PUNI:-0}" != 1 ]; then
+      echo "sh3d: ODBIJENO — ${W}×${H} $Q je PUNI render (pregled = LOW, najviše $PREGLED_PX px, npr. 800×450)." >&2
+      echo "      Puni render radi se samo na izričit nalog vlasnika i na drugom stroju; ondje SH3D_PUNI=1." >&2
+      exit 4
+    fi
+    echo "sh3d: ⚠️  PUNI render ${W}×${H} $Q (SH3D_PUNI=1) — dugo i memorijski skupo; ne na čvoru za doradu." >&2
+  fi
+  if [ "${SH3D_GI:-0}" = 1 ]; then
+    q=$([ "$Q" = HIGH ] && echo highQuality || echo lowQuality)
+    SH3D_JOPTS="-Dcom.eteks.sweethome3d.j3d.PhotoRenderer.$q.globalIllumination=path ${SH3D_JOPTS:-${JOPTS:-}}"
+  fi
+elif [ "${#ARGS[@]}" -ge 1 ]; then
+  echo "sh3d: render treba ŠIRINU VISINU LOW|HIGH i bar jedan kadar" >&2; exit 2
+fi
 # java.io.tmpdir izvan /tmp: SunFlow i jar pišu privremene datoteke, a /tmp je na nekim strojevima mali tmpfs
 TMPD="${TM_SH3D_TMP:-$DOM/tmp}"; mkdir -p "$TMPD"
 # shellcheck disable=SC2086
 exec "$SH3D_JAVA" -Xmx"${TM_SH3D_XMX:-3g}" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 \
   -Djava.awt.headless=true -Dj3d.rend=noop -Djava.io.tmpdir="$TMPD" ${SH3D_JOPTS:-${JOPTS:-}} \
-  -cp "$SH3D_CLS:$SH3D_CP" Sh3dTool3 "$@"
+  -cp "$SH3D_CLS:$SH3D_CP" Sh3dTool3 "$DATOTEKA" ${ARGS[@]+"${ARGS[@]}"}

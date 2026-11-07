@@ -43,6 +43,9 @@ renderira SH3D-ovim SunFlowom bez GPU-a. Za Linux 7.6.1 postoji samo izvorni kod
 izgradi jar (javac + resursi, kao `ant build`) i alat `tools/sh3d/Sh3dTool3.java` u `~/.local/share/regoc-sh3d`
 (~380 MB; za gradnju ~700 MB slobodno) te vezu `~/.local/bin/sh3d`. Ponovni prolaz ne mijenja ništa, `--suho`
 kaže što fali; `TM_SH3D_JDK=<JDK 17>` koristi postojeći JDK. `install.sh` je ne poziva (TASK-6015).
+Render je zadano **pregled** (`sh3d kuca.sh3d pregled kadar` = 800×450 LOW); HIGH ili veće odbija bez `SH3D_PUNI=1`.
+Instalacija dodaje i 8 službenih biblioteka 3D modela (~190 MB; `TM_SH3D_BIBLIOTEKE=""` bez njih), a
+`sh3d katalog trazi <riječi>` ih pretražuje bez zaslona. Upute: `tools/sh3d/README.md`.
 
 **Malo diska.** Na stroju gdje ovisnosti već postoje uz drugu instalaciju:
 

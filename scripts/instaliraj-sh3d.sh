@@ -10,10 +10,12 @@
 #   bash scripts/instaliraj-sh3d.sh --suho    # samo izvijesti što fali, ništa ne mijenja
 #
 # Koraci: (1) JDK 17 (TM_SH3D_JDK = postojeći JDK, inače Temurin 17.0.21+9 uz sha256), (2) SweetHome3D
-# 7.6.1 iz izvora (sha256 zipa; TM_SH3D_SRC_ZIP = lokalna kopija), (3) alat Sh3dTool3 (tools/sh3d),
-# (4) okolina.env, (5) veza ~/.local/bin/sh3d → scripts/sh3d, (6) proba: ispis i render 80×50 LOW
-# probne kuće iz SH3D-ovih testova (home1.sh3d). Treba ~700 MB slobodno za gradnju, ~400 MB ostaje.
-# Okolina: TM_SH3D_DOM (zadano ~/.local/share/regoc-sh3d), TM_SH3D_JDK, TM_SH3D_SRC_ZIP,
+# 7.6.1 iz izvora (sha256 zipa; TM_SH3D_SRC_ZIP = lokalna kopija), (2b) službene besplatne biblioteke 3D modela
+# 1.9.3 (8 × .sh3f, ~190 MB, sha256; sweethome3d.com/free-3d-models) u <dom>/furniture — pretraga `sh3d katalog`,
+# (3) alat Sh3dTool3 (tools/sh3d), (4) okolina.env, (5) veza ~/.local/bin/sh3d → scripts/sh3d, (6) proba: ispis i
+# render 80×50 LOW probne kuće iz SH3D-ovih testova (home1.sh3d) + katalog. Gradnja treba ~700 MB, ostaje ~600 MB.
+# Okolina: TM_SH3D_DOM (zadano ~/.local/share/regoc-sh3d), TM_SH3D_JDK, TM_SH3D_SRC_ZIP, TM_SH3D_BIBLIOTEKE
+# (imena odvojena razmakom; prazno = bez biblioteka), TM_SH3D_BIBLIOTEKE_IZVOR (mapa s već preuzetim zipovima),
 # TM_SH3D_SRC_URL + TM_SH3D_SRC_SHA256, TM_SH3D_JDK_URL + TM_SH3D_JDK_SHA256 (zrcala), TM_OS, TM_ARCH.
 set -uo pipefail
 
@@ -33,6 +35,19 @@ case "$OS/$ARCH" in
                 JDK_SHA_ZAD="78b08c7f5a0598242d5719c022e19479cb4a3aa45c37c19726a757a469ed1c15" ;;
   *)            JDK_TAR=""; JDK_SHA_ZAD="" ;;
 esac
+# Službene besplatne biblioteke 3D modela (sourceforge SweetHome3D-models/3DModels-1.9.3): ime sha256-zipa
+BIB_VERZIJA="1.9.3"
+BIB_SHA=(
+  "BlendSwap-CC-0 f87b1689df18a1b4302446dcb51922eca4d93ae9f388cf86624eb633f3068c39"
+  "BlendSwap-CC-BY 80479f2633016c210de1acb7ad9aa57398eca553b591f4f798e1756cc4db6ec9"
+  "Contributions ded86e784ef4b732a4bcb7a9a213039b5ece57abdd8a89a22a377a7053ebbc9c"
+  "KatorLegaz 9aa9c6befc3da59c20e4bb1e0d7caadef8d99773a8aedba173cb284c9db838c5"
+  "LucaPresidente 1372bfbbd8c0ee8c0866676141ed75290456481e09a68eaa32bbbe197f4e43bc"
+  "Reallusion abc480902249ac02c8c52c90b30293becf10d9947d8ee17ec1b96cb9b18aca24"
+  "Scopia 29e88abface52aa47fda3e37012f22f13dc6c403eef3ed0f622b3d4d49d3fdaf"
+  "Trees a67330679a4b37f72ed546f11eb4357d3388627bb8d1a5897768ed05c0c162f2"
+)
+BIBLIOTEKE="${TM_SH3D_BIBLIOTEKE-BlendSwap-CC-0 BlendSwap-CC-BY Contributions KatorLegaz LucaPresidente Reallusion Scopia Trees}"
 JDK_URL="${TM_SH3D_JDK_URL:-https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21%2B9/$JDK_TAR}"
 JDK_SHA256="${TM_SH3D_JDK_SHA256:-$JDK_SHA_ZAD}"
 
@@ -122,6 +137,26 @@ else
   fi
 fi
 
+echo "2b) biblioteke 3D modela $BIB_VERZIJA (${BIBLIOTEKE:-nijedna})"
+FUR="$DOM/furniture"
+for ime in $BIBLIOTEKE; do
+  sha=""; for r in "${BIB_SHA[@]}"; do [ "${r%% *}" = "$ime" ] && sha="${r#* }"; done
+  if [ -z "$sha" ]; then fali "nepoznata biblioteka $ime"; continue; fi
+  if [ -f "$FUR/$ime.sh3f" ] && [ "$(cat "$FUR/.$ime.sha256" 2>/dev/null)" = "$sha" ]; then ok "$ime.sh3f"; continue; fi
+  if [ "$SUHO" = 1 ]; then radi "preuzmi 3DModels-$ime-$BIB_VERZIJA.zip → $FUR/$ime.sh3f"; continue; fi
+  mb="$(slobodno_mb "$DOM")"
+  if [ -n "$mb" ] && [ "$mb" -lt 300 ]; then fali "$ime: slobodno samo $mb MB na $DOM (treba ~300 MB rezerve)"; continue; fi
+  mkdir -p "$FUR"; PRIVREMENO="$(mktemp -d "$DOM/.instalacija.XXXXXX")"; Z="$PRIVREMENO/b.zip"; zip="3DModels-$ime-$BIB_VERZIJA.zip"
+  if [ -n "${TM_SH3D_BIBLIOTEKE_IZVOR:-}" ] && [ -f "$TM_SH3D_BIBLIOTEKE_IZVOR/$zip" ]; then
+    cp "$TM_SH3D_BIBLIOTEKE_IZVOR/$zip" "$Z"; [ "$(sha256 "$Z")" = "$sha" ] || { fali "sha256 $zip iz TM_SH3D_BIBLIOTEKE_IZVOR"; rm -f "$Z"; }
+  else preuzmi "https://sourceforge.net/projects/sweethome3d/files/SweetHome3D-models/3DModels-$BIB_VERZIJA/$zip/download" "$Z" "$sha"; fi
+  if [ -f "$Z" ] && (cd "$PRIVREMENO" && unzip -q -o b.zip "$ime.sh3f" LICENSE.TXT) && [ -s "$PRIVREMENO/$ime.sh3f" ]; then
+    mv "$PRIVREMENO/$ime.sh3f" "$FUR/$ime.sh3f"; mv "$PRIVREMENO/LICENSE.TXT" "$FUR/$ime.LICENSE.TXT" 2>/dev/null
+    echo "$sha" > "$FUR/.$ime.sha256"; ok "$ime.sh3f ($(du -m "$FUR/$ime.sh3f" | cut -f1) MB)"
+  elif [ -f "$Z" ]; then fali "$zip nema $ime.sh3f"; fi
+  pocisti; PRIVREMENO=""
+done
+
 L="$SH3D_DIR/lib"
 CP="$L/SweetHome3D.jar:$L/sunflow-0.07.3i.jar:$L/java3d-1.6/j3dcore.jar:$L/java3d-1.6/j3dutils.jar:$L/java3d-1.6/vecmath.jar:$L/java3d-1.6/gluegen-rt.jar:$L/java3d-1.6/jogl-all.jar:$L/batik-svgpathparser-1.7.jar"
 CLS="$DOM/cls"
@@ -163,6 +198,9 @@ else
   if printf '%s' "$IZ" | grep -q '^UCITANO:' && [ -s "$P" ]; then
     ok "$(printf '%s' "$IZ" | grep -m1 '^UCITANO:'); render $(printf '%s' "$IZ" | grep -m1 '^RENDER' | awk '{print $3, $4}')"
   else fali "proba: $(printf '%s' "$IZ" | grep -m3 -E 'Exception|Error|UCITANO' || printf '%s' "$IZ" | tail -2)"; fi
+  if KAT="$(TM_SH3D_DOM="$DOM" "$PAKET/scripts/sh3d" katalog kategorije 2>&1)"; then
+    ok "katalog: $(printf '%s\n' "$KAT" | awk '{s+=$1} END {print s}') modela u $(printf '%s\n' "$KAT" | wc -l | tr -d ' ') kategorija"
+  else fali "katalog: $KAT"; fi
 fi
 
 if [ "$FALI" = 1 ]; then echo "sh3d: NIJE spreman"; exit 1; fi
