@@ -123,6 +123,7 @@
   "cfg_login_instaliraj": "Not installed. Install it (Security→internet ON):",
   "cfg_login_kod_poslan": "Code sent, waiting for confirmation…",
   "cfg_login_link_kopiran": "Link copied.",
+  "cfg_login_link_rucno": "The browser did not allow copying — select the whole link below (Ctrl+A, Ctrl+C) or use “Open”.",
   "cfg_login_nije_instaliran": "not installed",
   "cfg_login_nije_instaliran_tocka": "Not installed.",
   "cfg_login_nije_prijavljen": "not signed in",

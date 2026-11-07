@@ -123,6 +123,7 @@
   "cfg_login_instaliraj": "Nije instaliran. Instaliraj (Sigurnost→internet ON):",
   "cfg_login_kod_poslan": "Kod poslan, čekam potvrdu…",
   "cfg_login_link_kopiran": "Link kopiran.",
+  "cfg_login_link_rucno": "Preglednik nije dopustio kopiranje — označi cijeli link ispod (Ctrl+A, Ctrl+C) ili koristi „Otvori”.",
   "cfg_login_nije_instaliran": "nije instaliran",
   "cfg_login_nije_instaliran_tocka": "Nije instaliran.",
   "cfg_login_nije_prijavljen": "nije prijavljen",

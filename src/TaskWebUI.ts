@@ -10420,16 +10420,37 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
       var body = document.getElementById('login-body-'+id); if(!body) return;
       var h = '';
       if (urlv) {
-        h += '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input id="login-url-'+id+'" value="'+urlv+'" readonly style="flex:1;min-width:220px;font-size:.7rem;padding:3px 5px">';
+        h += '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input id="login-url-'+id+'" value="'+_esc(urlv)+'" readonly style="flex:1;min-width:220px;font-size:.7rem;padding:3px 5px">';
         h += '<button class="cfg-btn" onclick="copyLoginLink(\\''+id+'\\')">📋 Copy link</button>';
-        h += '<a href="'+urlv+'" target="_blank" rel="noopener" style="font-size:.72rem;padding:4px 8px">' + _T('cfg_login_otvori', 'Otvori') + '</a></div>';
+        h += '<a href="'+_esc(urlv)+'" target="_blank" rel="noopener" style="font-size:.72rem;padding:4px 8px">' + _T('cfg_login_otvori', 'Otvori') + '</a></div>';
         h += '<div style="font-size:.66rem;color:var(--text-secondary);margin-top:.3rem">' + _T('cfg_login_otvori_opis', 'Otvori link na bilo kojem računalu i odobri. Ako CLI traži kod, zalijepi ga ispod.') + '</div>';
       } else { h += '<div style="font-size:.7rem;color:var(--text-secondary)">' + _T('cfg_login_cekam_link', 'Čekam link…') + '</div>'; }
       h += '<div style="display:flex;gap:6px;margin-top:.4rem"><input id="login-paste-'+id+'" autocomplete="off" data-form-type="other" data-lpignore="true" data-1p-ignore placeholder="' + _esc(_T('cfg_login_zalijepi_kod', 'Zalijepi kod (ako login traži)')) + '" style="flex:1;font-size:.72rem;padding:3px 5px"><button onclick="doPaste(\\''+id+'\\')" style="font-size:.72rem;padding:4px 8px">' + _T('cfg_posalji', 'Pošalji') + '</button></div>';
       h += '<div id="login-status-'+id+'" style="font-size:.66rem;color:var(--text-secondary);margin-top:.3rem"></div>';
       body.innerHTML = h;
     }
-    function copyLoginLink(id){ var el=document.getElementById('login-url-'+id); if(el){ el.select(); if(navigator.clipboard) navigator.clipboard.writeText(el.value); var s=document.getElementById('login-status-'+id); if(s)s.textContent=_T('cfg_login_link_kopiran', 'Link kopiran.'); } }
+    // Ploča se otvara preko http://<IP>:17781 — to nije secure context, pa navigator.clipboard
+    // ne postoji. Tada kopira execCommand('copy') nad CIJELIM sadržajem polja; „kopiran" se javlja
+    // samo kad je kopiranje stvarno uspjelo, inače cijeli link u textarea za ručno kopiranje (TASK-6002).
+    function copyLoginLink(id){
+      var el=document.getElementById('login-url-'+id); if(!el) return;
+      var url=el.value, s=document.getElementById('login-status-'+id);
+      function uspjeh(){ if(s) s.textContent=_T('cfg_login_link_kopiran', 'Link kopiran.'); }
+      function rucno(){
+        if(!s) return;
+        s.innerHTML='<div style="color:#f59e0b">'+_esc(_T('cfg_login_link_rucno', 'Preglednik nije dopustio kopiranje — označi cijeli link ispod (Ctrl+A, Ctrl+C) ili koristi „Otvori”.'))+'</div>'
+          +'<textarea readonly rows="4" style="width:100%;font-size:.66rem;margin-top:.2rem;word-break:break-all">'+_esc(url)+'</textarea>';
+        var t=s.querySelector('textarea'); if(t){ t.focus(); t.setSelectionRange(0, t.value.length); }
+      }
+      function kopirajPolje(){
+        var ok=false;
+        try { el.focus(); el.setSelectionRange(0, url.length); ok=document.execCommand('copy')===true; } catch(e){ ok=false; }
+        return ok;
+      }
+      if(navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext){
+        navigator.clipboard.writeText(url).then(uspjeh, function(){ if(kopirajPolje()) uspjeh(); else rucno(); });
+      } else if(kopirajPolje()) uspjeh(); else rucno();
+    }
     async function doPaste(id){ var v=document.getElementById('login-paste-'+id); if(!v)return; var s=document.getElementById('login-status-'+id); try{ var r=await fetch('/api/providers/login/paste',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id,code:v.value})}); var d=await r.json().catch(function(){return {};}); if(!r.ok){ if(s)s.innerHTML='<span style="color:var(--accent-red)">'+_esc(d.error||('HTTP '+r.status))+'</span>'; return; } v.value=''; if(s)s.textContent=_T('cfg_login_kod_poslan', 'Kod poslan, čekam potvrdu…'); }catch(e){ if(s)s.textContent=_T('cfg_greska', 'Greška')+': '+e.message; } }
     // Neuspjela prijava (OAuth error / proces završio bez prijave): jasna poruka + novi početak.
     // Novi /login/start sam ubija stari CLI proces (TASK-5269).
