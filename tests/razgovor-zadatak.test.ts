@@ -351,3 +351,180 @@ describe('scripts/posalji-dokument.ts', () => {
     expect(r.izlaz).toContain('nema bot tokena')
   })
 })
+
+// ─── TASK-6023: obećanje bez isporuke i SEND_DOC iz ~/app/tmp ──────────────────────────
+//
+// node-A 07.11.2026.: Šaban je dvaput završio odgovor s „Čekam da svih 5 kadrova završi… pa šaljem
+// v6" (TASK-435/436) i sesija je završila ✅ bez datoteke; SEND_DOC za v6 iz ~/app/tmp/projekti je
+// pet puta odbijen „izvan dopuštene mape" (TASK-440). Ista sesija sada dobije JEDAN nastavak.
+
+describe('TASK-6023 — najava budućeg slanja (prepoznavanje)', () => {
+  test('Šabanove rečenice s node-A su najava', async () => {
+    const { najavaBezIsporuke } = await import('../src/razgovor/Obecanje')
+    for (const t of [
+      'Renderi još traju… Čekam da završe pa šaljem v6.',
+      'Čekam da svih 5 kadrova završi (~4 min) pa šaljem v6 u grupu.',
+      'Šaljem kad završi render.',
+      'Javit ću kad bude gotovo.',
+      'Poslat ću ti datoteku čim render završi.',
+      "I'll send the file once the render finishes.",
+    ]) expect({ t, n: najavaBezIsporuke(t) }).toEqual({ t, n: true })
+  })
+  test('gotov odgovor nije najava', async () => {
+    const { najavaBezIsporuke } = await import('../src/razgovor/Obecanje')
+    for (const t of [
+      'Evo v6 s ispravcima kupaone.',
+      'Poslao sam v6, renderi su u prilogu.',
+      'Kad završiš s mjerenjem, javi mi brojke.',
+      'Render nije gotov: HIGH traje ~40 min, a rok razgovora je 5 min. Pošalji „zadatak: render v6 HIGH" pa ga ploča pošalje kad završi.',
+    ]) expect({ t, n: najavaBezIsporuke(t) }).toEqual({ t, n: false })
+  })
+})
+
+describe('TASK-6023 — nastavak iste sesije', () => {
+  const v6 = () => {
+    const dir = join(mapa, 'home', 'app', 'tmp', 'projekti', 'Kuca-SweetHome3D')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'kuca_v6.sh3d'), 'sh3d')
+    return join(dir, 'kuca_v6.sh3d')
+  }
+
+  test('SEND_DOC iz ~/app/tmp/projekti se šalje (zadano uključeno)', async () => {
+    const put = v6()
+    const o = okolina()
+    o.izv.odgovori = [{ resultText: `Evo v6.\n[[SEND_DOC: ${put} | v6]]` }]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.kanal.dokumenti).toEqual([put])
+    expect(o.izv.zahtjevi.length).toBe(1)
+  })
+
+  test('SEND_DOC iz ~/app/tmp/zadaci se šalje', async () => {
+    const dir = join(mapa, 'home', 'app', 'tmp', 'zadaci', 'TASK-1_render')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'kupaona.png'), 'png')
+    const o = okolina()
+    o.izv.odgovori = [{ resultText: `[[SEND_DOC: ${join(dir, 'kupaona.png')} | render]]` }]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.kanal.dokumenti).toEqual([join(dir, 'kupaona.png')])
+  })
+
+  test('postavka dokumentiTmp=false: odbijeno, poruka nosi ime datoteke i dopuštene mape', async () => {
+    const put = v6()
+    const o = okolina({ dokumentiTmp: false })
+    o.izv.odgovori = [{ resultText: `[[SEND_DOC: ${put} | v6]]` }, { resultText: 'Ne mogu poslati v6.' }]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.kanal.dokumenti).toEqual([])
+    const sve = o.kanal.tekstovi.join('\n')
+    expect(sve).toContain('kuca_v6.sh3d')
+    expect(sve).toContain('izvan dopuštene mape')
+    expect(sve).toContain('dopuštene mape:')
+    expect(sve).toContain(join(mapa, 'radni'))
+  })
+
+  test('odbijen SEND_DOC → nastavak iste sesije s razlogom; ispravljena oznaka se pošalje', async () => {
+    const put = v6()
+    const o = okolina({ dokumentiTmp: false })
+    const { radniDirRazgovora } = await import('../src/razgovor/Ovlasti')
+    const dir = radniDirRazgovora(join(mapa, 'radni'), { korijen: join(mapa, 'razgovor'), home: join(mapa, 'home'), tmHome: join(mapa, 'tm'), kanal: 'telegram', chatId: '-511' }).dir
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'kuca_v6.sh3d'), 'sh3d')
+    o.izv.odgovori = [
+      { resultText: `Evo v6.\n[[SEND_DOC: ${put} | v6]]` },
+      { resultText: `Evo v6 (kopija u radnoj mapi).\n[[SEND_DOC: ${join(dir, 'kuca_v6.sh3d')} | v6]]` },
+    ]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.izv.zahtjevi.length).toBe(2)
+    expect(o.izv.zahtjevi[1]!.extra?.resume).toBe('S1')
+    expect(o.izv.zahtjevi[1]!.prompt).toContain('kuca_v6.sh3d')
+    expect(o.izv.zahtjevi[1]!.prompt).toContain('izvan dopuštene mape')
+    expect(o.kanal.dokumenti).toEqual([join(dir, 'kuca_v6.sh3d')])
+    const sve = o.kanal.tekstovi.join('\n')
+    expect(sve).toContain('kopija u radnoj mapi')
+    expect(sve).not.toContain('nije poslan')
+  })
+
+  test('odgovor s najavom bez dokumenta → JEDAN nastavak (--resume), korisnik dobije samo konačni odgovor', async () => {
+    const put = v6()
+    const logovi: string[] = []
+    const o = okolina({}, { log: r => logovi.push(r) })
+    o.izv.odgovori = [
+      { resultText: 'Renderi još traju… Čekam da završe pa šaljem v6.' },
+      { resultText: `Evo v6.\n[[SEND_DOC: ${put} | v6]]` },
+    ]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.izv.zahtjevi.length).toBe(2)
+    expect(o.izv.zahtjevi[1]!.extra?.resume).toBe('S1')
+    expect(o.izv.zahtjevi[1]!.prompt).toContain('Ne završavaj obećanjem')
+    expect(o.izv.zahtjevi[1]!.systemPrompt).toBeUndefined()
+    expect(o.kanal.tekstovi.join('\n')).not.toContain('Čekam da završe')
+    expect(o.kanal.dokumenti).toEqual([put])
+    expect(logovi.some(l => l.includes('nastavak') && l.includes('najava'))).toBe(true)
+    // dokaz u zapisu razgovora
+    const dan = readFileSync(join(mapa, 'razgovor', 'telegram', '-511', `${new Date().toISOString().slice(0, 10)}.jsonl`), 'utf-8')
+    expect(dan).toContain('"nastavak":"najava"')
+  })
+
+  test('najviše 1 nastavak: ponovljena najava → vidljiva napomena, ne tišina', async () => {
+    const o = okolina()
+    o.izv.odgovori = [
+      { resultText: 'Čekam da svih 5 kadrova završi pa šaljem v6.' },
+      { resultText: 'Još uvijek čekam render, javit ću kad završi.' },
+      { resultText: 'treći poziv ne smije postojati' },
+    ]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.izv.zahtjevi.length).toBe(2)
+    const sve = o.kanal.tekstovi.join('\n')
+    expect(sve).toContain('javit ću kad završi')
+    expect(sve).toContain('⚠')
+    expect(sve).toMatch(/zadatak:/)
+  })
+
+  test('nastavak poštuje rok poteza: premalo vremena → bez nastavka, ali s napomenom', async () => {
+    let t = Date.parse('2026-11-07T18:47:00Z')
+    const o = okolina({ rokSek: 60 }, { sat: () => t })
+    const run = o.izv.run.bind(o.izv)
+    o.izv.run = async (req: ExecRequest) => { t += 50_000; return run(req) }
+    o.izv.odgovori = [{ resultText: 'Renderi još traju, šaljem kad završe.' }]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.izv.zahtjevi.length).toBe(1)
+    expect(o.kanal.tekstovi.join('\n')).toContain('⚠')
+  })
+
+  test('rok nastavka = ostatak roka poteza', async () => {
+    let t = Date.parse('2026-11-07T18:47:00Z')
+    const o = okolina({ rokSek: 300 }, { sat: () => t })
+    const run = o.izv.run.bind(o.izv)
+    o.izv.run = async (req: ExecRequest) => { t += 100_000; return run(req) }
+    o.izv.odgovori = [{ resultText: 'Čekam render pa šaljem v6.' }, { resultText: 'Render nije gotov.' }]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.izv.zahtjevi.length).toBe(2)
+    expect(o.izv.zahtjevi[1]!.timeoutMs).toBe(200_000)
+  })
+
+  test('najava UZ poslan dokument → bez nastavka', async () => {
+    const put = v6()
+    const o = okolina()
+    o.izv.odgovori = [{ resultText: `Evo v6. Javit ću kad završi HIGH render.\n[[SEND_DOC: ${put} | v6]]` }]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.izv.zahtjevi.length).toBe(1)
+    expect(o.kanal.dokumenti).toEqual([put])
+  })
+
+  test('identitet: ne završavaj obećanjem, i mape ~/app/tmp su navedene', () => {
+    const t = sastaviIdentitet({
+      ime: 'Šaban', instalacija: 'node-A', ovlasti: 'puno', plocaUrl: 'http://127.0.0.1:17781', port: 17781,
+      dokumenti: true, radniDir: '/r/radni', dokumentiMape: ['/h/app/tmp/projekti', '/h/app/tmp/zadaci'],
+    })
+    expect(t).toContain('/h/app/tmp/projekti')
+    expect(t).toMatch(/ne završavaj (odgovor )?obećanjem/i)
+  })
+})

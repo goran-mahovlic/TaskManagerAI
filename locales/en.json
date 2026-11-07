@@ -1102,6 +1102,7 @@
   "cfg_razg_sesija": "New session after idle (min)",
   "cfg_razg_burst": "Merge consecutive messages (ms)",
   "cfg_razg_dokumenti": "Sending documents (SEND_DOC)",
+  "cfg_razg_dokumenti_tmp": "SEND_DOC also from ~/app/tmp/projekti and ~/app/tmp/zadaci",
   "cfg_razg_memorija": "Memory (Hindsight)",
   "cfg_razg_banka": "Memory bank",
   "cfg_razg_url": "Memory address (empty = TM_HINDSIGHT_URL)",

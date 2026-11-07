@@ -44,6 +44,11 @@ export interface RazgovorPostavke {
   ovlasti: Ovlasti
   radniDir: string
   dokumenti: boolean
+  /**
+   * TASK-6023: SEND_DOC smije i iz `~/app/tmp/projekti` i `~/app/tmp/zadaci` (modeli, renderi —
+   * CLAUDE.md pr. 26); lista zabrane (SendDoc.ts) vrijedi i ondje. Zadano uključeno.
+   */
+  dokumentiTmp: boolean
   zadrzavanjeDana: number
   memorijaRazgovor: MemorijaNacin
   memorijaBanka: string
@@ -80,6 +85,7 @@ export const RAZGOVOR_KLJUCEVI: Readonly<Record<Polje, string>> = Object.freeze(
   ovlasti: 'razgovor.ovlasti',
   radniDir: 'razgovor.radniDir',
   dokumenti: 'razgovor.dokumenti',
+  dokumentiTmp: 'razgovor.dokumentiTmp',
   zadrzavanjeDana: 'razgovor.zadrzavanjeDana',
   memorijaRazgovor: 'memorija.razgovor',
   memorijaBanka: 'memorija.banka',
@@ -109,6 +115,7 @@ export const RAZGOVOR_ZADANO: Readonly<RazgovorPostavke> = Object.freeze({
   ovlasti: 'citanje',
   radniDir: '',
   dokumenti: true,
+  dokumentiTmp: true,
   zadrzavanjeDana: 30,
   memorijaRazgovor: 'off',
   memorijaBanka: '',
@@ -143,7 +150,7 @@ const IZBORI: Partial<Record<Polje, readonly string[]>> = {
   memorijaRazgovor: ['off', 'shadow', 'on'],
   glas: GLAS_NACINI,
 }
-const BOOL: readonly Polje[] = ['ukljucen', 'dokumenti', 'ostaliUzObracanje', 'tisinaKadDrugom', 'memorijaOznakaUspjeha', 'glasPrepoznavanje']
+const BOOL: readonly Polje[] = ['ukljucen', 'dokumenti', 'dokumentiTmp', 'ostaliUzObracanje', 'tisinaKadDrugom', 'memorijaOznakaUspjeha', 'glasPrepoznavanje']
 const NIZOVI: readonly Polje[] = ['dopusteniKorisnici', 'preskociAkoSadrzi']
 const MAX_KORISNIKA = 50
 const MAX_DRUGIH = 20

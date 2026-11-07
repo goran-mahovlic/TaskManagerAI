@@ -9893,6 +9893,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         _razgPolje('razg-sesija', _T('cfg_razg_sesija', 'Nova sesija nakon mira (min)'), '<input id="razg-sesija" type="number" min="5" max="1440" value="' + p.sesijaNeaktivnostMin + '">') +
         _razgPolje('razg-burst', _T('cfg_razg_burst', 'Spajanje uzastopnih poruka (ms)'), '<input id="razg-burst" type="number" min="0" max="10000" value="' + p.burstMs + '">') +
         _razgPolje('razg-dokumenti', _T('cfg_razg_dokumenti', 'Slanje dokumenata (SEND_DOC)'), '<input id="razg-dokumenti" type="checkbox"' + (p.dokumenti ? ' checked' : '') + '>') +
+        _razgPolje('razg-dokumenti-tmp', _T('cfg_razg_dokumenti_tmp', 'SEND_DOC i iz ~/app/tmp/projekti i ~/app/tmp/zadaci'), '<input id="razg-dokumenti-tmp" type="checkbox"' + (p.dokumentiTmp !== false ? ' checked' : '') + '>') +
         _razgPolje('razg-memorija', _T('cfg_razg_memorija', 'Memorija (Hindsight)'), _razgIzbor('razg-memorija', p.memorijaRazgovor, ['off', 'shadow', 'on'])) +
         _razgPolje('razg-banka', _T('cfg_razg_banka', 'Banka memorije'), '<input id="razg-banka" type="text" value="' + _esc(p.memorijaBanka || '') + '">') +
         _razgPolje('razg-url', _T('cfg_razg_url', 'Adresa memorije (prazno = TM_HINDSIGHT_URL)'), '<input id="razg-url" type="text" value="' + _esc(p.memorijaUrl || '') + '">') +
@@ -9953,6 +9954,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         sesijaNeaktivnostMin: Number(v('razg-sesija').value),
         burstMs: Number(v('razg-burst').value),
         dokumenti: v('razg-dokumenti').checked,
+        dokumentiTmp: v('razg-dokumenti-tmp').checked,
         memorijaRazgovor: v('razg-memorija').value,
         memorijaBanka: v('razg-banka').value,
         memorijaUrl: v('razg-url').value,

@@ -14,7 +14,7 @@
 
 import { jeSamoPrivitak, type IzlazniPretinac } from './IzlazniPretinac'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { basename, join } from 'path'
 import type { ExecRequest, ExecResult, Executor } from '../core/orchestrator/Ports'
 import type { Kanal, Razgovor, UlaznaPoruka } from './Kanal'
 import type { RazgovorPostavke } from './RazgovorPostavke'
@@ -27,7 +27,8 @@ import { neutralizirajIme, neutralizirajTekst, zatamniTajne } from './Ciscenje'
 import { autoMemorijaCC, sastaviIdentitet, type OpisAgenta } from './Identitet'
 import { dohvatiMemoriju, oznakaMemorije, type MemorijaRezultat } from './Memorija'
 import type { CiljRazgovora } from '../core/models/PrebaciSve'
-import { izvuciDokumente, provjeriDokument } from './SendDoc'
+import { izvuciDokumente, provjeriDokument, type Marker } from './SendDoc'
+import { NAPOMENA_NAJAVE, najavaBezIsporuke, uputaNastavkaNajave, uputaNastavkaOdbijenih } from './Obecanje'
 import { GLAS_ZADANI_URL, OZNAKA_TTS_KVAR, sintetizirajGovor, tekstZaGovor, trebaGlasovniOdgovor } from './Glas'
 import { ocistiStareZapise, zapisiPotez } from './Zapis'
 import type { ZadaciRazgovora } from './ZadatakRazgovora'
@@ -190,6 +191,8 @@ const MAX_PROCITANO = 10
 const MAX_MEMORIJSKIH_KLJUCEVA = 500
 const CISCENJE_MS = 24 * 3600_000
 const PISI_MS = 4000
+/** TASK-6023: nastavak sesije (najava bez isporuke, odbijen SEND_DOC) samo uz barem ovoliko roka. */
+const MIN_NASTAVAK_MS = 30_000
 const KONZOLA_ZNAKOVA = 300
 
 /** Pošiljatelj s ID-om — model i Konzola moraju znati TKO je pisao, ne samo ime (TASK-5285). */
@@ -397,6 +400,9 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
     const rd = radniDirRazgovora(s.radniDir, { korijen: d.korijen, home: d.home, tmHome: d.tmHome, kanal: p.kanal, chatId: p.chatId })
     if (rd.upozorenje) log(`[razgovor] ${c.kljuc}: ${rd.upozorenje}`)
     const radniDir = rd.dir
+    // TASK-6023: modeli i renderi žive u ~/app/tmp/projekti i ~/app/tmp/zadaci (CLAUDE.md pr. 26).
+    const mapeTmp = s.dokumentiTmp ? [join(d.home, 'app', 'tmp', 'projekti'), join(d.home, 'app', 'tmp', 'zadaci')] : []
+    const dodatneMape = [...(d.dokumentiMape || []), ...(d.dokumentiMapeChata?.(p.kanal, p.chatId) || []), ...mapeTmp]
     const tekst = spoji(stavke)
     const cistiTekst = stavke.map(x => x.p.tekst).join(' ').replace(/\s+/g, ' ').trim()
 
@@ -527,7 +533,7 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
     const identitet = () => sastaviIdentitet({
         ime: s.ime, instalacija: d.instalacija, ovlasti, plocaUrl: d.plocaUrl, port: d.port,
         dokumenti: s.dokumenti, radniDir, stil: d.stil?.(),
-        dokumentiMape: [...(d.dokumentiMape || []), ...(d.dokumentiMapeChata?.(p.kanal, p.chatId) || [])],
+        dokumentiMape: dodatneMape,
         zapisi: { korijen: d.korijen, ingestLog: d.ingestLog },
         agenti: d.agenti?.() || [], upute: d.upute?.() || null,
         ...(d.posta?.() ? { posta: d.posta!()! } : {}),
@@ -555,13 +561,14 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
         ...(kontrola ? { signal: kontrola.signal } : {}),
       },
     })
-    const zahtjev = (resume?: string, rez?: { model?: string; env: Record<string, string> }): ExecRequest => !rez && cilj.izvrsitelj ? zahtjevGeminija() : ({
+    // `nad` (TASK-6023): nastavak iste sesije — vlastiti prompt i ostatak roka poteza.
+    const zahtjev = (resume?: string, rez?: { model?: string; env: Record<string, string> }, nad?: { prompt: string; timeoutMs: number }): ExecRequest => !rez && cilj.izvrsitelj ? zahtjevGeminija() : ({
       agentId: 'razgovor',
       model: rez ? rez.model : cilj.model,
-      prompt,
+      prompt: nad ? nad.prompt : prompt,
       systemPrompt: resume ? undefined : identitet(),
       cwd: radniDir,
-      timeoutMs: s.rokSek * 1000,
+      timeoutMs: nad ? nad.timeoutMs : s.rokSek * 1000,
       extra: {
         ...(resume ? { resume } : {}),
         args: [
@@ -708,17 +715,73 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
 
     let odgovor = (res.resultText || '').trim()
     if (dezurniPotez) odgovor = `🔻 ${odgovor}`
-    const zaSlanje: { putanja: string; opis: string }[] = []
+    const mape = [radniDir, ...dodatneMape]
+    const kratkaMapa = (m: string) => d.home && m.startsWith(d.home + '/') ? `~${m.slice(d.home.length)}` : m
+    type Odbijen = { ime: string; putanja: string; razlog: string }
+    const provjeri = (markeri: Marker[]) => {
+      const ok: { putanja: string; opis: string }[] = []
+      const odbijeni: Odbijen[] = []
+      for (const m of markeri) {
+        const pr = provjeriDokument(m.putanja, { dopusteneMape: mape, maxBajta: k.maxDokumentBajta, home: d.home })
+        if (pr.ok) ok.push({ putanja: pr.putanja, opis: m.opis })
+        else odbijeni.push({ ime: basename(m.putanja) || m.putanja, putanja: m.putanja, razlog: pr.razlog })
+      }
+      return { ok, odbijeni }
+    }
+    let zaSlanje: { putanja: string; opis: string }[] = []
+    let odbijeni: Odbijen[] = []
     if (s.dokumenti) {
       const iz = izvuciDokumente(odgovor)
       odgovor = iz.tekst
-      const mape = [radniDir, ...(d.dokumentiMape || []), ...(d.dokumentiMapeChata?.(p.kanal, p.chatId) || [])]
-      for (const m of iz.markeri) {
-        const pr = provjeriDokument(m.putanja, { dopusteneMape: mape, maxBajta: k.maxDokumentBajta, home: d.home })
-        if (pr.ok) zaSlanje.push({ putanja: pr.putanja, opis: m.opis })
-        else odgovor += `\n📎 dokument nije poslan: ${pr.razlog}`
+      ;({ ok: zaSlanje, odbijeni } = provjeri(iz.markeri))
+    }
+
+    // TASK-6023: odgovor koji završi najavom („čekam… pa šaljem") bez ijednog dokumenta, ili s
+    // odbijenim SEND_DOC-om, dobiva JEDAN nastavak iste sesije (--resume) unutar ostatka roka.
+    // Prethodni odgovor se ne šalje — korisnik dobiva konačni. Bez nastavka: vidljiva napomena.
+    let najava = najavaBezIsporuke(odgovor) && zaSlanje.length === 0
+    let nastavak: 'najava' | 'odbijeno' | null = null
+    const moguNastavak = !botPotez && !dezurniPotez && !cilj.izvrsitelj && !!sessionId
+    if ((najava || odbijeni.length) && moguNastavak) {
+      const vrsta = odbijeni.length ? 'odbijeno' : 'najava'
+      const preostaloMs = s.rokSek * 1000 - (sat() - t0)
+      if (preostaloMs < MIN_NASTAVAK_MS) {
+        log(`[razgovor] ${c.kljuc}: nastavak (${vrsta}) preskočen — ostalo ${Math.round(preostaloMs / 1000)} s roka`)
+      } else {
+        const uputa = vrsta === 'odbijeno'
+          ? uputaNastavkaOdbijenih(odbijeni, mape.map(kratkaMapa), radniDir, zaSlanje.map(z => basename(z.putanja)))
+          : uputaNastavkaNajave()
+        log(`[razgovor] ${c.kljuc}: nastavak sesije ${sessionId} (${vrsta === 'najava' ? 'najava bez isporuke' : `odbijen SEND_DOC: ${odbijeni.map(o => o.ime).join(', ')}`})`)
+        konzola(`↻ ${s.ime || 'bot'} [${p.kanal}:${p.chatId}] nastavak iste sesije — ${vrsta === 'najava' ? 'odgovor je završio obećanjem bez isporuke' : `SEND_DOC odbijen (${odbijeni.map(o => `${o.ime}: ${o.razlog}`).join('; ')})`}`)
+        let r2: ExecResult
+        try { r2 = await d.izvrsitelj.run(zahtjev(sessionId, undefined, { prompt: uputa, timeoutMs: preostaloMs })) }
+        catch (e: any) { r2 = { exitCode: 1, resultText: '', greska: String(e?.message || e) } }
+        const t2 = (r2.resultText || '').trim()
+        if (r2.exitCode === 0 && t2) {
+          nastavak = vrsta
+          const iz2 = s.dokumenti ? izvuciDokumente(t2) : { tekst: t2, markeri: [] }
+          const pr2 = provjeri(iz2.markeri)
+          const vec = new Set(zaSlanje.map(z => z.putanja))
+          const novi = pr2.ok.filter(z => !vec.has(z.putanja))
+          // Odbijeni iz prvog odgovora ostaju vidljivi samo ako nastavak nije poslao ništa novo.
+          odbijeni = novi.length ? pr2.odbijeni : [...odbijeni, ...pr2.odbijeni]
+          zaSlanje = [...zaSlanje, ...novi]
+          odgovor = iz2.tekst
+          najava = najavaBezIsporuke(odgovor) && zaSlanje.length === 0
+          if (r2.sessionId && r2.sessionId !== sessionId && sesije[c.kljuc]) {
+            sesije[c.kljuc]!.sessionId = r2.sessionId
+            zapisiSesije(sesijePut, sesije)
+          }
+        } else {
+          log(`[razgovor] ${c.kljuc}: nastavak nije uspio — ${zaKonzolu(r2.greska || `exit ${r2.exitCode}`, 200)}; ide prvi odgovor`)
+        }
+        zr?.biljeska(c.kljuc, `↻ nastavak iste sesije (${vrsta === 'najava' ? 'najava bez isporuke' : 'odbijen SEND_DOC'}): ${nastavak ? 'odgovor zamijenjen konačnim' : 'nije uspio'}`)
       }
     }
+    for (const o of odbijeni) {
+      odgovor += `\n📎 dokument ${o.ime} nije poslan: ${o.razlog} (dopuštene mape: ${mape.map(kratkaMapa).join(', ')})`
+    }
+    if (najava) odgovor += `\n${NAPOMENA_NAJAVE}`
 
     const zt = zatamniTajne(odgovor)
     if (zt.zatamnjeno) log(`[razgovor] ${c.kljuc}: zatamnjeno ${zt.zatamnjeno} tajni u odgovoru`)
@@ -797,6 +860,7 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
     zapisiPotez(d.korijen, p.kanal, p.chatId, {
       ts: new Date(sat()).toISOString(), smjer: 'izlaz', tekst: odgovor, ...zajednicko,
       sessionId: sessionId || null, dokumenti: zaSlanje.length, ...(glas ? { glas } : {}),
+      ...(nastavak ? { nastavak } : {}), ...(najava ? { najavaBezIsporuke: true } : {}),
       ...(lanac ? { lanac: { lanacId: lanac.lanacId, skok: lanac.skok } } : {}),
       ...(prijenos && prijenos !== 'bez-spomena' && prijenos !== 'iskljuceno' ? { prijenos } : {}),
     })

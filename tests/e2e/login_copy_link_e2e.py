@@ -1,6 +1,6 @@
 """E2E „Config → Prijave → Copy link" na ploči preko HTTP-a (TASK-6002).
 
-Kvar (Goran, 07.11.2026., node-A): prijava za Claude uspjela je samo gumbom „Otvori"; „Copy link"
+Kvar (vlasnik, 07.11.2026., čvor): prijava za Claude uspjela je samo gumbom „Otvori"; „Copy link"
 je kopirao samo dio poveznice. Ploča je na http://<IP>:17781 — to NIJE secure context, pa
 `navigator.clipboard` ne postoji: `writeText` se nije ni pozvao, `el.select()` je označio tekst u
 uskom inputu, a status je svejedno javljao „Link kopiran.".
@@ -17,7 +17,7 @@ preglednik otvara kao http://<IP>:<port> (nije secure context, kao na čvoru). R
 Svi klikovi i tipke su povjerljivi (CDP Input.* / Juggler), bez dispatchEvent-a.
 
   TMPDIR=~/.tmp python3 tests/e2e/login_copy_link_e2e.py [--korijen DIR] [--ip ADRESA]
-  python3 tests/e2e/login_copy_link_e2e.py --url http://192.168.10.20:17781   # živa ploča čvora
+  python3 tests/e2e/login_copy_link_e2e.py --url http://<adresa-čvora>:17781   # živa ploča čvora
 """
 import asyncio, json, os, random, socket, subprocess, sys, tempfile, time, urllib.request
 from playwright.async_api import async_playwright

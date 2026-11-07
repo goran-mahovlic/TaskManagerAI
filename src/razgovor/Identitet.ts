@@ -174,6 +174,8 @@ export function sastaviIdentitet(o: IdentitetOpcije): string {
     // TASK-5337: model mora znati STVARNE mape — inače spremi datoteku drugdje i oznaka se odbije.
     const mape = [o.radniDir, ...(o.dokumentiMape || [])].filter(Boolean)
     r.push(`Datoteku u ovaj chat šalješ ovako: u odgovor staviš zaseban redak [[SEND_DOC: /apsolutna/putanja | kratak opis]] — kanal je pošalje tokenom ovog bota, a oznaku ukloni iz teksta. Šalju se samo datoteke iz ovih mapa: ${mape.join(', ')} (datoteku koju izradiš spremi u jednu od njih). Ne piši oznaku u objašnjenjima ni kao primjer — svaka oznaka u odgovoru je stvarno slanje. Ako slanje ne uspije, kanal u chat dopiše razlog (📎 … nije poslan: …).`)
+    // TASK-6023: razgovor nema „javi kasnije" — obećanje bez isporuke je tiha rupa (node-A 07.11.).
+    r.push('Ne završavaj odgovor obećanjem („čekam da završi pa šaljem", „javit ću kad…"): kad odgovoriš, potez završi i nitko ga ne nastavlja. Dovrši i pošalji u istom odgovoru, ili pošteno reci što nije gotovo i zašto; posao dulji od poteza (npr. HIGH render) predloži kao „zadatak: <opis>" — zadatak na ploči sam pošalje datoteke kad završi.')
   }
   if (o.posta && o.ovlasti !== 'citanje') {
     // TASK-5508: bez ovoga je model rekao „datoteke nisu na disku" i tražio od čovjeka da ih proslijedi.

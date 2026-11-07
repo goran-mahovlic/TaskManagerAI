@@ -373,13 +373,16 @@ describe('jezgra: SEND_DOC, memorija, zapis, kanal', () => {
     writeFileSync(join(mapa, 'tm', 'config', 'telegram.json'), '{}')
     o.izv.odgovori = [{ resultText:
       `Evo.\n[[SEND_DOC: ${join(mapa, 'radni', 'izvjestaj.txt')} | izvještaj]]\n[[SEND_DOC: ${join(mapa, 'tm', 'config', 'telegram.json')} | config]]\n` +
-      'Ovo je odlomak koji je dulji od pedeset znakova i mora se prerezati.' }]
+      'Ovo je odlomak koji je dulji od pedeset znakova i mora se prerezati.' },
+      // TASK-6023: odbijena oznaka → jedan nastavak iste sesije; on ne šalje ništa novo.
+      { resultText: 'Konfiguraciju ne šaljem. Ovo je odlomak koji je dulji od pedeset znakova i mora se prerezati.' }]
     o.r.primi(por(), o.kanal)
     await o.r.mirno()
+    expect(o.izv.zahtjevi.length).toBe(2)
     expect(o.kanal.dokumenti.length).toBe(1)
     expect(o.kanal.dokumenti[0]!.opis).toBe('izvještaj')
     const sve = o.kanal.tekstovi.map(t => t.tekst).join('\n')
-    expect(sve).toContain('📎 dokument nije poslan')
+    expect(sve).toMatch(/📎 dokument \S+ nije poslan/)
     expect(sve).not.toContain('SEND_DOC')
     expect(o.kanal.tekstovi.every(t => t.tekst.length <= 50)).toBe(true)
   })

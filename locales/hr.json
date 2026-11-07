@@ -1102,6 +1102,7 @@
   "cfg_razg_sesija": "Nova sesija nakon mira (min)",
   "cfg_razg_burst": "Spajanje uzastopnih poruka (ms)",
   "cfg_razg_dokumenti": "Slanje dokumenata (SEND_DOC)",
+  "cfg_razg_dokumenti_tmp": "SEND_DOC i iz ~/app/tmp/projekti i ~/app/tmp/zadaci",
   "cfg_razg_memorija": "Memorija (Hindsight)",
   "cfg_razg_banka": "Banka memorije",
   "cfg_razg_url": "Adresa memorije (prazno = TM_HINDSIGHT_URL)",
