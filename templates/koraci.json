@@ -59,10 +59,10 @@
     },
     {
       "n": 7, "key": "provjera", "title": "Provjera (dvije osi)",
-      "what": "os A: standardi (kod, testovi); os B: sukladnost izvornom zahtjevu",
-      "executor": "QA, pa sigurnost", "tool": "code-review, security-review",
-      "artifact": "nalaz s obje osi",
-      "proof": "CriticGate bez `fail`; nalazi zatvoreni ili izrijekom prihvaćeni"
+      "what": "os A: standardi (kod, testovi); os B: sukladnost izvornom zahtjevu. Zadatak koji stvara ili mijenja činjenični sadržaj (priče, kviz, dokumenti za van) ima i obvezan korak PROVJERE ČINJENICA prema izvoru — postupak TASK-140: svaka tvrdnja uz navod i spremljeni tekst izvora, s webom kad je TM_INTERNET uključen; nalaz po vrsti netočno / zastarjelo / pretjerano / provjeriti / jezik",
+      "executor": "QA, pa sigurnost", "tool": "code-review, security-review; za činjenični sadržaj provjera činjenica (TASK-140)",
+      "artifact": "nalaz s obje osi; za činjenični sadržaj i popis provjerenih tvrdnji s izvorom i ishodom",
+      "proof": "CriticGate bez `fail`; nalazi zatvoreni ili izrijekom prihvaćeni; nalaz činjenica netočno, zastarjelo ili pretjerano BLOKIRA spajanje (korak 8) dok nije ispravljen"
     },
     {
       "n": 8, "key": "spajanje", "title": "Spajanje",

@@ -86,3 +86,11 @@ u grupu je otišlo „■vor" umjesto „čvor", TASK-5360) i ne md2pdf-om (tra�
 3. Instalacije i promjene sustava samo uz uključenu sklopku i uz kratku bilješku u grupi.
 4. Dokumenti koji idu u Telegram spremaju se i na čvor (radna mapa razgovora / `~/app/tmp/<zadatak>/`).
 5. Ne mijenjati ovu datoteku iz razgovora — izvor je predložak u paketu; izmjena ide kroz profil.
+6. Činjenični sadržaj (priče, kviz, dokumenti za van): zadatak koji ga stvara ili mijenja u opisu nosi
+   obvezan korak provjere činjenica prema izvoru — postupak TASK-140 (svaka tvrdnja uz navod i spremljeni
+   tekst izvora, s webom kad je `TM_INTERNET` uključen; nalaz netočno / zastarjelo / pretjerano /
+   provjeriti / jezik). Nalaz netočno, zastarjelo ili pretjerano blokira spajanje i predaju dok se ne ispravi.
+7. Prije odgovora o stanju (što je gotovo, što radi, zašto stoji) pročitaj današnji razgovor ovog chata,
+   dnevnik ulaza `ingest.jsonl` i zadnje zatvorene zadatke
+   (`curl -s '127.0.0.1:{{TM_PORT}}/api/tasks?status=completed&limit=10'`) — ne odgovaraj iz sjećanja.
+   Nalog koji je stao zbog kvote („odgovaram kad se obnovi") nakon obnove kvote izvrši ili otvori kao zadatak.

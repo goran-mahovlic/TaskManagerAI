@@ -13,7 +13,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { createEmptyTaskDb } from './helpers/db-fixture'
 import { CreateProjectInputSchema, UpdateProjectInputSchema } from '../src/zod/schemas/project'
-import { ProjectManager, radnaMapaGreska, osigurajKolonuRadneMape } from '../src/core/ProjectManager'
+import { ProjectManager, radnaMapaGreska, radnaMapaOdbijenica, osigurajKolonuRadneMape } from '../src/core/ProjectManager'
 
 const SHEMA = new URL('../db/schema.sql', import.meta.url).pathname
 const IZMISLJENA = ['', 'srv', 'projekti', 'alfa'].join('/')
@@ -86,6 +86,15 @@ describe('radnaMapaGreska: ploča odbija mapu koje nema', () => {
 
   test('bez dopuštenih korijena (zadano) i postojeća mapa se odbija', () => {
     expect(radnaMapaGreska(dir, { ...o(), korijeni: [] })).toContain('TM_PROJECTS_ROOTS')
+  })
+  // TASK-087: obrazac na ploči po prefiksu `root_path_` nudi stvaranje projekta bez mape —
+  // odbijena mapa ne smije korisniku onemogućiti dodavanje projekta.
+  test('odbijenica nosi kod root_path_*, a obrazac nudi stvaranje bez mape', () => {
+    expect(radnaMapaOdbijenica(dir, { ...o(), korijeni: [] })?.code).toBe('root_path_disabled')
+    expect(radnaMapaOdbijenica('relativna', { ...o(), korijeni: [dir] })?.code).toMatch(/^root_path_/)
+    const ploca = readFileSync(new URL('../src/TaskWebUI.ts', import.meta.url).pathname, 'utf-8')
+    expect(ploca).toContain("/^root_path_/.test(error.code || '')")
+    expect(ploca).toContain('delete data.root_path')
   })
 })
 

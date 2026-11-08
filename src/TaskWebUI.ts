@@ -7246,19 +7246,34 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         const url = isEdit ? \`/api/projects/\${editId}\` : '/api/projects';
         const method = isEdit ? 'PUT' : 'POST';
 
-        const response = await fetch(url, {
+        let response = await fetch(url, {
           method,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(data)
         });
+        let error = response.ok ? null : await response.json().catch(() => ({}));
+
+        // TASK-087: odbijena radna mapa (npr. TM_PROJECTS_ROOTS nije postavljen) ne smije
+        // spriječiti stvaranje projekta — ponudi stvaranje bez mape, može se dodati kasnije.
+        if (!isEdit && error && /^root_path_/.test(error.code || '') && data.root_path) {
+          const bezMape = confirm((error.error || 'Radna mapa je odbijena.')
+            + '\\n\\nStvoriti projekt bez radne mape? (Možeš je dodati kasnije.)');
+          if (!bezMape) return;
+          delete data.root_path;
+          response = await fetch(url, {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data)
+          });
+          error = response.ok ? null : await response.json().catch(() => ({}));
+        }
 
         if (response.ok) {
           projectModal.style.display = 'none';
           projectForm.reset();
           fetchProjects();
         } else {
-          const error = await response.json();
-          alert('Failed: ' + (error.error || 'Unknown error'));
+          alert('Failed: ' + (error.error || ('HTTP ' + response.status)));
         }
       } catch (err) {
         console.error('Failed to save project:', err);
@@ -16284,8 +16299,13 @@ function handleGetProject(projectId: string): Response {
 }
 
 async function handleCreateProject(req: Request): Promise<Response> {
+  let body: unknown
   try {
-    const body = await req.json()
+    body = await req.json()
+  } catch {
+    return json({ error: 'Invalid JSON body' }, 400)
+  }
+  try {
 
     const parseResult = CreateProjectInputSchema.safeParse(body)
     if (!parseResult.success) {
@@ -16325,10 +16345,8 @@ async function handleCreateProject(req: Request): Promise<Response> {
       headers: { 'Content-Type': 'application/json' }
     })
   } catch (error) {
-    return new Response(JSON.stringify({ error: 'Invalid JSON body' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' }
-    })
+    // TASK-087: greška pri spremanju nije „Invalid JSON body" — korisnik mora vidjeti pravi uzrok.
+    return json({ error: 'Projekt nije spremljen: ' + (error instanceof Error ? error.message : String(error)) }, 500)
   }
 }
 

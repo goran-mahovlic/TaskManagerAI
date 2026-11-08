@@ -18,6 +18,9 @@ import { connect } from 'net'
 import { homedir } from 'os'
 import { join } from 'path'
 
+/** Rečenica koju svaki vodič iz predloška nosi u zaglavlju — po njoj alat zna da je datoteka njegova. */
+export const OZNAKA_VODICA = 'Datoteka je napisana iz predloška paketa'
+
 export interface ZnacajkaSpec { znacajka: string; datoteka?: string; grep?: [string, string] }
 
 export interface SpecStanja {
@@ -89,7 +92,8 @@ export interface StanjeCvora {
   settingsJson: { postoji: boolean; hooks: unknown }
   kuke: Record<string, string | null>
   claudePrijava: boolean
-  upravitelj: { postoji: boolean; bajtova: number }
+  /** `izPredloska`: datoteku je napisao alat iz predloška (nosi OZNAKA_VODICA) — samo takvu smije osvježiti. */
+  upravitelj: { postoji: boolean; bajtova: number; izPredloska?: boolean; sadrzaj?: string }
   grepNema: Record<string, number | null>
   znacajke: Record<string, boolean>
   /** Ključevi postavki koje kod ploče NA ČVORU zna upisati kroz API (doslovno u apiDatoteke). */
@@ -307,8 +311,14 @@ export async function prikupiStanje(spec: SpecStanja, home = process.env.HOME ||
   for (const k of spec.kuke) kuke[k] = sha256(putanja(k, v))
 
   const uprPut = spec.upravitelj ? putanja(spec.upravitelj, v) : ''
-  const upravitelj = { postoji: !!uprPut && existsSync(uprPut), bajtova: 0 }
-  if (upravitelj.postoji) upravitelj.bajtova = statSync(uprPut).size
+  const upravitelj: StanjeCvora['upravitelj'] = { postoji: !!uprPut && existsSync(uprPut), bajtova: 0 }
+  if (upravitelj.postoji) {
+    upravitelj.bajtova = statSync(uprPut).size
+    try {
+      const t = readFileSync(uprPut, 'utf-8')
+      if (t.includes(OZNAKA_VODICA)) { upravitelj.izPredloska = true; upravitelj.sadrzaj = t }
+    } catch { /* nečitljiva datoteka — ostaje „ručna", alat je ne dira */ }
+  }
 
   const grepNema: Record<string, number | null> = {}
   if (spec.grepNema && spec.grepNema.uzorak) {

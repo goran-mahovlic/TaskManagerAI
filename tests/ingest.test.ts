@@ -259,6 +259,14 @@ describe('IngestTemplate — koraci iz templates/', () => {
     expect(/telegram/i.test(tekst)).toBe(false)
   })
 
+  test('korak 7 traži provjeru činjenica (TASK-140); nalaz netočno/zastarjelo/pretjerano blokira spajanje', () => {
+    const k7 = ucitajKorake()[7]!
+    expect(k7.key).toBe('provjera')
+    expect(k7.what).toContain('postupak TASK-140')
+    expect(k7.what).toContain('TM_INTERNET')
+    expect(k7.proof).toMatch(/netočno, zastarjelo ili pretjerano BLOKIRA spajanje/)
+  })
+
   test('pokvaren predložak pada na ugrađeni popis, ne ruši ulaz', () => {
     const d = join(tmp, 'prazno')
     const koraci = ucitajKorake(d)

@@ -531,15 +531,23 @@ export function usporedi(k: Kontekst): Stavka[] {
       poruka: stanje.claudePrijava ? 'postoji' : 'nema — ploča: Config → Prijava → Claude (PROFIL_CVORA_TAJNE.md #4)' })
   }
 
-  // upravitelj — ~/CLAUDE.md iz predloška; postojeću datoteku alat ne prepisuje.
+  // upravitelj — ~/CLAUDE.md iz predloška. Ručno napisanu datoteku alat ne prepisuje; onu koju je
+  // sam napisao (nosi OZNAKA_VODICA) osvježi kad se predložak promijeni — inače pravilo upisano u
+  // predložak nikad ne stigne do čvora koji već ima vodič, a vodič se ne mijenja ručno.
   if (M.upravitelj) {
     const cilj = zamijeni(M.upravitelj.cilj, inst) as string
-    if (stanje.upravitelj.postoji) {
+    const pred = isAbsolute(M.upravitelj.predlozak) ? M.upravitelj.predlozak : join(k.korijen, M.upravitelj.predlozak)
+    if (stanje.upravitelj.postoji && stanje.upravitelj.izPredloska) {
+      const sadrzaj = popuniPredlozak(pred, k, M.upravitelj.najvise)
+      dodaj(sadrzaj === stanje.upravitelj.sadrzaj
+        ? { modul: 'upravitelj', kljuc: cilj, vrsta: 'OK' }
+        : { modul: 'upravitelj', kljuc: cilj, vrsta: 'RAZLIKA', profil: `(predložak, ${Buffer.byteLength(sadrzaj)} B)`,
+            cvor: `(stariji predložak, ${stanje.upravitelj.bajtova} B)`, primjena: { vrsta: 'upravitelj', cilj, sadrzaj } })
+    } else if (stanje.upravitelj.postoji) {
       dodaj(stanje.upravitelj.bajtova > M.upravitelj.najvise
         ? { modul: 'upravitelj', kljuc: cilj, vrsta: 'UPOZORENJE', poruka: `${stanje.upravitelj.bajtova} B > ${M.upravitelj.najvise}` }
         : { modul: 'upravitelj', kljuc: cilj, vrsta: 'OK' })
     } else {
-      const pred = isAbsolute(M.upravitelj.predlozak) ? M.upravitelj.predlozak : join(k.korijen, M.upravitelj.predlozak)
       const sadrzaj = popuniPredlozak(pred, k, M.upravitelj.najvise)
       dodaj({ modul: 'upravitelj', kljuc: cilj, vrsta: 'RAZLIKA', profil: `(predložak, ${Buffer.byteLength(sadrzaj)} B)`, cvor: '(nema)',
         primjena: { vrsta: 'upravitelj', cilj, sadrzaj } })

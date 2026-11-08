@@ -445,6 +445,28 @@ describe('J11 — CLAUDE.md.predlozak', () => {
     expect(readFileSync(join(d.home, 'CLAUDE.md'), 'utf-8')).toBe('ručno\n')
   })
 
+  test('vodič koji je alat napisao osvježi se kad se predložak promijeni (stara kopija ostaje)', async () => {
+    await d.pokreni(['primijeni', '--pisi', '--modul', 'upravitelj'])
+    const put = join(d.home, 'CLAUDE.md')
+    const svjez = readFileSync(put, 'utf-8')
+    writeFileSync(put, svjez.replace(/\n6\. Činjenični sadržaj[\s\S]*$/, '\n'))
+    const r = await d.pokreni(['provjeri', '--modul', 'upravitelj'])
+    expect(r.izlaz).toContain('stariji predložak')
+    await d.pokreni(['primijeni', '--pisi', '--modul', 'upravitelj'])
+    expect(readFileSync(put, 'utf-8')).toBe(svjez)
+    const opet = await d.pokreni(['provjeri', '--modul', 'upravitelj'])
+    expect(opet.izlaz).not.toContain('stariji predložak')
+  })
+
+  test('vodič nosi pravila provjere činjenica (TASK-140) i provjere stanja prije odgovora', () => {
+    const t = readFileSync(PRED, 'utf-8')
+    expect(t).toContain('postupak TASK-140')
+    expect(t).toMatch(/netočno, zastarjelo ili pretjerano blokira spajanje/)
+    expect(t).toContain('ingest.jsonl')
+    expect(t).toContain('status=completed')
+    expect(t).toContain('zbog kvote')
+  })
+
   test('nepoznato mjesto u predlošku → izlaz 3', async () => {
     const p = JSON.parse(readFileSync(PROFIL, 'utf-8'))
     const los = join(d.root, 'los.predlozak')
