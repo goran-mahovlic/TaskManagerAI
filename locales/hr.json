@@ -1170,5 +1170,8 @@
   "sk_spremam": "spremam…",
   "sk_nije_spremljeno": "Nije spremljeno — ništa nije zapisano",
   "sk_spremljeno": "Spremljeno ({n} polja) — {vrijeme}",
-  "tajne_otvori_bota": "otvori @{bot} i stisni Start, pa ponovo Spremi"
+  "tajne_otvori_bota": "otvori @{bot} i stisni Start, pa ponovo Spremi",
+  "vr_n_poruka": "{broj} poruka",
+  "prj_poruka_ukupno": "korisničkih poruka ukupno",
+  "vr_izvor_pripisa": "pripis"
 }

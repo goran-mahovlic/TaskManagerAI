@@ -6279,11 +6279,15 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         var k = Object.keys(v.poKorisniku);
         k.sort(function (a, b) { return v.poKorisniku[b].eur - v.poKorisniku[a].eur; });
         var html = '<div class="tel-sec-title">' + _T('prj_tko_je_radio', 'Tko je radio') + '</div><div class="tel-grid">';
+        // TASK-6041: vlasnik traži „koliko sam imao poruka" — broj poruka stoji UZ iznos kao
+        // ravnopravna brojka (dosad je bio samo sitni podnaslov pod eurima).
+        html += '<div class="tel-cell"><b>' + telBroj(v.upita, 0) + '</b><span>'
+          + telEsc(_T('prj_poruka_ukupno', 'korisničkih poruka ukupno')) + '</span></div>';
         k.forEach(function (ime) {
           var o = v.poKorisniku[ime];
           var udio = v.eur ? Math.round(1000 * o.eur / v.eur) / 10 : 0;
-          html += telCelija(telBroj(o.eur, 2) + ' €',
-            telEsc(ime) + ' · ' + _Tv('vr_n_upita', '{broj} upita', { broj: o.upita })
+          html += telCelija(telBroj(o.upita, 0) + ' &#9993; &middot; ' + telBroj(o.eur, 2) + ' €',
+            telEsc(ime) + ' · ' + _Tv('vr_n_poruka', '{broj} poruka', { broj: o.upita })
             + ' · ' + String(udio).replace('.', ',') + ' %');
         });
         html += '</div><div class="tel-muted" style="font-size:0.72rem;margin-top:0.3rem;">'
@@ -6615,10 +6619,16 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         return '<span class="project-count c-vrijednost is-prazna" title="' + _esc(naslov + ' — ' + _T('chip_nema_upita', 'nema upita')) + '">&#8721; <b>&mdash;</b></span>';
       }
       var razredi = Object.keys(v.razredi || {}).sort().map(function (r) { return r + ':' + v.razredi[r]; }).join(' ');
+      // TASK-6041 (vlasnik, 08.11.2026.): „ne vidim ljudski rad koliko je i koliko sam imao
+      // poruka". € je bila JEDINA vidljiva brojka, a broj poruka samo u opisu pri prelasku
+      // mišem — za brojku koju vlasnik izričito traži to nije prikaz. Zato obje stoje na kartici.
+      var izvori = Object.keys(v.izvori || {}).sort().map(function (i) { return i + ':' + v.izvori[i]; }).join(' ');
       return '<span class="project-count c-vrijednost" title="'
         + telEsc(naslov + ' — ' + _Tv('vr_n_upita', '{broj} upita', { broj: v.upita })
-                 + ' · ' + razredi + '; ' + osobeOpis(v.poKorisniku)) + '">'
-        + '&#8721; ' + telBroj(v.eur, 2) + ' €</span>';
+                 + ' · ' + razredi + '; ' + osobeOpis(v.poKorisniku)
+                 + (izvori ? '; ' + _T('vr_izvor_pripisa', 'pripis') + ': ' + izvori : '')) + '">'
+        + '&#8721; ' + telBroj(v.eur, 2) + ' € &middot; '
+        + '&#9993; ' + telBroj(v.upita, 0) + '</span>';
     }
 
     function projectTrosakChip(projectId) {

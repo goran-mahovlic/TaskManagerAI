@@ -1170,5 +1170,8 @@
   "sk_spremam": "saving…",
   "sk_nije_spremljeno": "Not saved — nothing was written",
   "sk_spremljeno": "Saved ({n} fields) — {vrijeme}",
-  "tajne_otvori_bota": "open @{bot} and press Start, then Save again"
+  "tajne_otvori_bota": "open @{bot} and press Start, then Save again",
+  "vr_n_poruka": "{broj} messages",
+  "prj_poruka_ukupno": "user messages in total",
+  "vr_izvor_pripisa": "attribution"
 }
