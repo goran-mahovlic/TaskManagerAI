@@ -84,7 +84,15 @@ function konfig(k: Kontekst, ime: string, envVar?: string): string | null {
 }
 function spremiste(k: Kontekst): string { return k.env.TM_CREDENTIALS || join(k.tmHome, 'config', 'credentials.env') }
 function vrata(k: Kontekst): number { return Number(k.env.TM_PORT) || 17781 }
-const jePloca = (cmd: string) => /(^|[\s/])src\/TaskWebUI\.ts(\s|$)/.test(cmd)
+// Ploča je proces koji POKREĆE src/TaskWebUI.ts, dakle to mu je ulazna skripta — prvi `.ts` u
+// naredbi. Alati koji ploču samo mjere nose istu putanju u argumentu
+// (`bun .../StaleCodeCheck.ts --entry <paket>/src/TaskWebUI.ts`), pa ih je M4 brojao kao
+// osirotjele ploče i bootcheck je 1 s nakon ispravnog restarta javio FAIL
+// (TASK-6034, nadogradnja čvora 08.11.2026.).
+const jePloca = (cmd: string) => {
+  const ulaz = cmd.split(/\s+/).find(t => t.endsWith('.ts'))
+  return !!ulaz && /(^|\/)src\/TaskWebUI\.ts$/.test(ulaz)
+}
 
 // ─── M1–M4: usluga ───────────────────────────────────────────────────────────
 

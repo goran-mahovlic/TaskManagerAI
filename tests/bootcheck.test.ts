@@ -114,6 +114,23 @@ describe('M4 osirotjeli procesi na vratima', () => {
     expect(r.detalji.join(' ')).toContain('601')
     expect(r.detalji.join(' ')).not.toContain('602')
   })
+  // TASK-6034: nadogradnja čvora (nadogradi.sh N8) pokreće StaleCodeCheck s `--entry
+  // <paket>/src/TaskWebUI.ts` iz radne mape paketa, pa ga je M4 brojao kao osirotjelu ploču i
+  // bootcheck je 1 s nakon restarta javio FAIL dok je sve bilo u redu (08.11.2026.).
+  test('StaleCodeCheck s --entry src/TaskWebUI.ts nije ploča → PASS', async () => {
+    const k = linux({ procesi: () => [{ pid: 500, ppid: 400, cmd: 'bun src/TaskWebUI.ts' },
+      { pid: 601, ppid: 1, cmd: 'bash -c bun /opt/alat/StaleCodeCheck.ts --entry /home/x/TaskManagerAI/src/TaskWebUI.ts --pid 500 --label TaskWebUI' },
+      { pid: 602, ppid: 601, cmd: 'bun /opt/alat/StaleCodeCheck.ts --entry /home/x/TaskManagerAI/src/TaskWebUI.ts --pid 500 --label TaskWebUI' }],
+      cwd: () => PAKET })
+    const r = await B.m4(k)
+    expect(r.sud).toBe('PASS')
+    expect(r.detalji.join(' ')).not.toContain('601')
+  })
+  test('ploča pokrenuta sa zastavicom runtimea i dalje je ploča', async () => {
+    const k = linux({ pidNaVratima: () => 501, procesi: () => [{ pid: 500, ppid: 400, cmd: 'bash s-okolinom.sh' },
+      { pid: 501, ppid: 500, cmd: 'bun --smol run src/TaskWebUI.ts' }], cwd: () => PAKET })
+    expect((await B.m4(k)).sud).toBe('PASS')
+  })
   test('nitko ne sluša na vratima → FAIL', async () => {
     expect((await B.m4(linux({ pidNaVratima: () => null }))).sud).toBe('FAIL')
   })
