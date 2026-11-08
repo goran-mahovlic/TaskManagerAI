@@ -1928,6 +1928,11 @@ function detectProjectId(text: string): string | undefined {
     [/\bemc\b|sensorberg|tinysa|litevna|nf.?ff|lisn|siq.?chamber/i, 'REGOC_EMC'],
     [/cubes|ch32|intergalaktik.*edu/i, 'CUBES_2026'],
     [/minimax|woocommerce/i, 'MINIMAX'],
+    // TASK-6044 (nalaz TASK-6043): SerDes/PCIe/M2 modul je VLASTITI projekt i stoji PRIJE
+    // GateMate/ULX5M pravila. Mjereno 08.11.2026. na 40 zadataka tog projekta: bez ovog retka
+    // 28 ih je padalo u ULX5M i 9 u GATEMATE_ETH, nijedan u svoj projekt. Uzorak je isti kao
+    // `TEKST_PRAVILA` (uvoz) i `PRAVILA_PROJEKTA` (ulazna vrata) — tri mape, jedna istina.
+    [/serdes|cc_serdes|\bprbs\b|eye ?scan|link_gate|rx_cdr|tx_amp|outdiv|ulx5m-?m2|ulx4m|open ?cologne-?pcie|openpcie|\bpcie\b|rx_eye_meas|tuning_5g|backplane/i, 'PRJ-051'],
     [/gatemate|ksz9031|ksz.?903/i, 'GATEMATE_ETH'],
     [/ulx5m|ulx3s|litex|rgmii/i, 'ULX5M'],
     [/emc.?web|flask.?emc|emc.*app.*raspberry|emc.*pi/i, 'EMC_WEBAPP'],

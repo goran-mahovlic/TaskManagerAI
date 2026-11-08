@@ -53,7 +53,12 @@ export const PRAVILA_PROJEKTA: PraviloProjekta[] = [
   { uzorak: re('\\bcm5\\b|test ?point|breakout'), projekt: 'PRJ-039' },
   { uzorak: re('mio168|\\beez\\b|\\bbb3\\b'), projekt: 'PRJ-054' },
   { uzorak: re('e-?bbes|ffm-a7100|vtm-ac7200|vgp-j11|mpm3833'), projekt: 'PRJ-053' },
-  { uzorak: re('ulx5m|serdes|pcie|gatemate|ksz9031'), projekt: 'ULX5M' },
+  // TASK-6041/TASK-6044: SerDes/PCIe/M2 tema stoji PRIJE ULX5M-GS teme — „ULX5M GS↔M2
+  // SerDes" nosi oba pojma, a mjesto mu je u PRJ-051 („ULX5M-M2 — SerDes/PCIe modul").
+  // Mjereno 08.11.2026.: 230 od 233 zadatka sa „serdes" u naslovu je u PRJ-051, a jedno
+  // spojeno pravilo slalo je svaki novi SerDes zadatak s ulaznih vrata u ULX5M.
+  { uzorak: re('serdes|cc_serdes|\\bprbs\\b|eye ?scan|link_gate|rx_cdr|tx_amp|outdiv|ulx5m-?m2|ulx4m|open ?cologne-?pcie|openpcie|\\bpcie\\b|rx_eye_meas|tuning_5g|backplane'), projekt: 'PRJ-051' },
+  { uzorak: re('ulx5m|gatemate|ksz9031|rgmii|\\blitex\\b'), projekt: 'ULX5M' },
   { uzorak: re('ulx3s|reach|rohs'), projekt: 'PRJ-057' },
   { uzorak: re('piper|\\btts\\b|voice studio|naglas|glasovn'), projekt: 'PRJ-035' },
   { uzorak: re('regoč music|regoc music|pjesm|glazb'), projekt: 'PRJ-038' },
