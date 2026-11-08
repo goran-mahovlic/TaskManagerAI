@@ -152,10 +152,16 @@ ZADANA_GRUPA: str = _KONF.get("zadanaGrupa") or "glavna"
 #: {grupa: {ljudi: [ime…], zadaniProjekt: "PRJ-…"}}
 GRUPE: dict = _KONF.get("grupe") or {}
 #: Pravila po redu, prvo koje se poklopi odlučuje: {uzorak, projekt, osimGrupa?: [grupa…]}.
-TEKST_PRAVILA: list[dict] = _KONF.get("pravila") or []
+#: Što nije potpuno pravilo preskače se — tako u popis smije stati napomena o redoslijedu
+#: (JSON ne poznaje komentare), a tipfeler u jednom pravilu ne obori cijeli uvoz.
+TEKST_PRAVILA: list[dict] = [p for p in (_KONF.get("pravila") or [])
+                             if isinstance(p, dict) and p.get("uzorak") and p.get("projekt")]
 ZADANO_PO_GRUPI = {g: v["zadaniProjekt"] for g, v in GRUPE.items() if v.get("zadaniProjekt")}
 #: Nadimak pošiljatelja (mala slova) → ime na računu; koristi ga tools/vrijednost_inputa.py.
 KORISNICI: dict = _KONF.get("korisnici") or {}
+#: Česte prazne riječi jezika instalacije (uz ugrađeni popis) — po njima
+#: `tools/vrijednost_inputa.py` mjeri sličnost upita i opisa zadatka.
+STOP_RIJECI: list = _KONF.get("stopRijeci") or []
 
 
 def grupa_iz_posiljatelja(posiljatelj: str) -> str:

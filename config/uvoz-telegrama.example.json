@@ -9,5 +9,7 @@
     { "uzorak": "task ?manager|daemon\\b", "projekt": "PRJ-100" },
     { "uzorak": "modul|testiranje", "projekt": "PRJ-100", "osimGrupa": ["klub"] }
   ],
-  "korisnici": { "ana": "Ana", "marko": "Marko" }
+  "korisnici": { "ana": "Ana", "marko": "Marko" },
+  "_opisStopRijeci": "Prazne riječi jezika instalacije — izbacuju se iz usporedbe upita s opisom zadatka (pravilo `zadatak-vrijeme-tekst`). Ovdje idu i vlastite riječi koje su posvuda (ime sustava, ime vlasnika), inače lažno povezuju nepovezane teme.",
+  "stopRijeci": ["klub", "trener"]
 }

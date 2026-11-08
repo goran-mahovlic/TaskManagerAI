@@ -106,7 +106,12 @@ describe('tools/uvoz_telegram_zadataka.py — projekti, grupe i ljudi su konfigu
 
   test('bez konfiguracije: nema pravila, jedna zadana grupa, pretinac paketa', () => {
     const dom = privremenaMapa(join(tmpdir(), 'tm-uvoz-'))
-    const r = py(PROBA + '; print(u.ZADANO_PO_GRUPI.get("glavna", u.ZADANI_PROJEKT))', { TM_HOME: dom })
+    // TM_UVOZ_TELEGRAMA_CONFIG na putanju koje NEMA: inače „bez konfiguracije" ovisi o stroju.
+    // `konfig()` kao zadnju rezervu uzima `config/uvoz-telegrama.json` uz paket, a ta datoteka
+    // je u `.gitignore` i na stvarnoj instalaciji POSTOJI (TASK-6043) — test bi onda mjerio
+    // tuđa pravila umjesto ponašanja paketa bez ikakve konfiguracije.
+    const r = py(PROBA + '; print(u.ZADANO_PO_GRUPI.get("glavna", u.ZADANI_PROJEKT))',
+      { TM_HOME: dom, TM_UVOZ_TELEGRAMA_CONFIG: join(dom, 'nema-konfiguracije.json') })
     expect(r.izlaz).toBe('glavna glavna\nNone None None None\nPRJ-033')
   })
 

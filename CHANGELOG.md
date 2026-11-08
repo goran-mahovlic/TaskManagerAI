@@ -1,3 +1,30 @@
+## 2026-11-08 — vrijednost upita: lanac pripisa projektu, pravila iz konfiguracije (TASK-6043)
+
+- `tools/vrijednost_inputa.py` dobio razred `Pripis` — šest pravila od DOKAZA prema NAGAĐANJU:
+  `zadatak-biljeg` (segment je postao zadatak), `zadatak-sjednica` (`cost_log.session_id` →
+  `task_id` → `project_id`, uz prag 0,67 kad je sjednica radila na više projekata),
+  `zadatak-vrijeme-tekst` (`KorpusZadataka`: zadatak nastao −5…+45 min oko upita i citira
+  ≥ 30 % njegovih riječi), `kljucne-rijeci` (pravila iz `uvoz-telegrama.json` + grupa
+  pošiljatelja), `nastavak-sjednice` (vremenski susjed ≤ 30 min prije / ≤ 10 min poslije) i
+  `pretinac` (zadani projekt grupe). Pravila 1–3 vode do ZADATKA, pa premještanje zadatka
+  premješta i vrijednost.
+- Nema glasanja po cijeloj sjednici: jedna telegramska sjednica pokriva cijeli radni dan i
+  10–40 tema, pa bi većina razmazala sav dan na jedan projekt. Zato vremenski susjed, i ne lanča se.
+- Jedan prolaz za cijeli izvještaj (`sastavi`) — zbroj upita po projektima i po korisnicima ne
+  može se razići; svaki projekt nosi i `izvori` (po kojem je pravilu pripisan koji upit), a
+  izvještaj `izvoriPripisa`. Novi `--izvori` pokazuje koliki dio vrijednosti stoji na dokazu.
+- Red pravila u `uvoz-telegrama.json` odlučuje: UŽA tema mora stajati PRIJE šire (poruka koja
+  nosi oba pojma pripada užoj). Popis pravila smije nositi i napomenu kao obični niz —
+  `TEKST_PRAVILA` preskače sve što nije potpuno pravilo, pa tipfeler ne obori cijeli uvoz.
+- Nova konfiguracijska stavka `stopRijeci` (`uvoz-telegrama.json`): prazne riječi jezika
+  instalacije i vlastite riječi koje su posvuda (ime sustava, ime vlasnika) — bez njih
+  pravilo `zadatak-vrijeme-tekst` lažno povezuje nepovezane teme.
+- Testovi: `tools/test_vrijednost_inputa.py` (24 provjere, `python3 tools/test_vrijednost_inputa.py`) —
+  redoslijed svih šest pravila, vremenski prozor korpusa, `osimGrupa`, obrnut red pravila daje
+  drugi projekt, zbrojevi bez gubitka. Projekti i pravila u ispitu su izmišljeni i dolaze iz
+  privremene konfiguracije. `tests/tm-putanje-py.test.ts`: slučaj „bez konfiguracije" sada
+  izričito pokazuje na putanju koje nema (inače bi mjerio pravila stvarne instalacije).
+
 ## 2026-11-07 — naredba `sh3d`: SweetHome3D 7.6.1 bez zaslona kao značajka čvora (TASK-6015)
 
 - Novo: `scripts/sh3d` + `tools/sh3d/Sh3dTool3.java` — učitaj `.sh3d` pravim SH3D kodom i ispiši sadržaj
