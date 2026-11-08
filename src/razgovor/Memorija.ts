@@ -33,6 +33,9 @@ export interface MemorijaZahtjev {
   fetchImpl?: typeof fetch
 }
 
+/** Vrsta kvara, da se u zapisu „prekinuta veza" razlikuje od „istek roka" (TASK-6035). */
+export type VrstaGreske = 'mreza' | 'rok' | 'http' | 'ostalo'
+
 export interface MemorijaRezultat {
   nacin: MemorijaNacin
   blok: string | null
@@ -42,6 +45,10 @@ export interface MemorijaRezultat {
   /** Samo u načinu `on`: zašto odgovor ide BEZ memorije (istek, greška, nepostavljeno); uspjeh = null. */
   bezMemorije: string | null
   noviKljucevi: string[]
+  /** Koliko je HTTP poziva Hindsightu poslano: 0 (nije ni zvan), 1 ili 2 (ponovni pokušaj). */
+  pokusaj: number
+  /** Vrsta kvara; uspjeh = null. */
+  vrstaGreske: VrstaGreske | null
 }
 
 export const OZNAKA_BEZ_MEMORIJE = '🧠🚫'
@@ -60,7 +67,42 @@ export function oznakaMemorije(r: MemorijaRezultat | null, oznakaUspjeha: boolea
   return oznakaUspjeha ? OZNAKA_S_MEMORIJOM : ''
 }
 
+/**
+ * Redak za dnevnik kad memorija nije uspjela, ili `null` kad je sve prošlo. Uz poruku nosi broj
+ * pokušaja i vrstu kvara (TASK-6035): bez toga se u dnevniku „prekinuta veza" nije razlikovala
+ * od „istek roka", pa se nije moglo vidjeti da veći rok ne pomaže.
+ */
+export function zapisMemorije(r: MemorijaRezultat): string | null {
+  if (!r.greska && !r.bezMemorije) return null
+  const poruka = r.bezMemorije ? `${OZNAKA_BEZ_MEMORIJE} ${r.bezMemorije}` : r.greska
+  return `${poruka} · pokušaja ${r.pokusaj}, vrsta ${r.vrstaGreske ?? 'nepostavljeno'}`
+}
+
 const OVLASTI = /\b(smije[sšm]?|smiju|dopu[sš]ten|ovla[sš]t|zabranjen|permission|allowed|skip-permissions|sudo)\b/i
+
+// ─── Ponovni pokušaj na prekinutu vezu (TASK-6035) ───────────────────────────
+// Na čvoru port Hindsighta nije lokalna usluga nego obrnuti SSH tunel; kad tunel ili
+// pristupnik prekine vezu, poziv padne ODMAH („The socket connection was closed
+// unexpectedly", ECONNRESET, veza odbijena). Veći rok tu ne pomaže — pomaže jedan ponovni
+// pokušaj. Istek roka (tunel stoji) i HTTP odgovor (Hindsight je odgovorio, samo greškom)
+// se NE ponavljaju: prvo bi potrošilo rok dvaput, drugo bi udvostručilo isti kvar.
+const MAX_POKUSAJA = 2
+const PAUZA_MS = 300
+const MREZA = /socket connection was closed|socket hang up|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|connection (refused|reset|closed)|Unable to connect|fetch failed|Failed to fetch/i
+
+function jeMreznaGreska(e: any): boolean {
+  const kod = String(e?.code || '')
+  if (/^(ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE)$/.test(kod)) return true
+  // AbortError je NAŠ prekid po roku, ne kvar veze — nikad se ne ponavlja.
+  if (String(e?.name || '') === 'AbortError') return false
+  return MREZA.test(String(e?.message || e))
+}
+
+function vrstaKvara(e: any, istekao: boolean): VrstaGreske {
+  if (istekao) return 'rok'
+  if (/^Hindsight HTTP /.test(String(e?.message || ''))) return 'http'
+  return jeMreznaGreska(e) ? 'mreza' : 'ostalo'
+}
 
 function kljuc(c: { id?: string; text: string }): string {
   const norm = c.text.toLowerCase().replace(/\s+/g, ' ').trim()
@@ -68,7 +110,7 @@ function kljuc(c: { id?: string; text: string }): string {
 }
 
 export async function dohvatiMemoriju(z: MemorijaZahtjev): Promise<MemorijaRezultat> {
-  const r: MemorijaRezultat = { nacin: z.nacin, blok: null, cinjenica: 0, ms: 0, greska: null, bezMemorije: null, noviKljucevi: [] }
+  const r: MemorijaRezultat = { nacin: z.nacin, blok: null, cinjenica: 0, ms: 0, greska: null, bezMemorije: null, noviKljucevi: [], pokusaj: 0, vrstaGreske: null }
   if (z.nacin === 'off' || !z.upit.trim()) return r
   if (!z.url || !z.banka) {
     if (z.nacin === 'on') r.bezMemorije = 'memorija nije postavljena (nema adrese ili banke)'
@@ -83,7 +125,9 @@ export async function dohvatiMemoriju(z: MemorijaZahtjev): Promise<MemorijaRezul
   const rok = new Promise<never>((_res, rej) => {
     tajmer = setTimeout(() => { istekao = true; ctl.abort(); rej(new Error('rok')) }, z.rokMs)
   })
-  const posao = (async () => {
+  let pokusaja = 0
+  const jedanPoziv = async () => {
+    pokusaja++
     const odg = await (z.fetchImpl ?? fetch)(`${z.url}/v1/default/banks/${encodeURIComponent(z.banka)}/memories/recall`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -92,6 +136,21 @@ export async function dohvatiMemoriju(z: MemorijaZahtjev): Promise<MemorijaRezul
     })
     if (!odg.ok) throw new Error(`Hindsight HTTP ${odg.status}`)
     return await odg.json() as { results?: Array<{ id?: string; text?: unknown }> }
+  }
+  // Ponovni pokušaj je UNUTAR ukupnog roka: `rok` je u istoj utrci, pa ga pauza ne produžuje.
+  // Ako do roka nema mjesta ni za pauzu, drugi se poziv ne pokušava — korisnik tada vidi pravi
+  // uzrok („prekinuta veza"), a ne „rok istekao" koji bi ga poslao na pogrešan trag.
+  const posao = (async () => {
+    for (;;) {
+      try {
+        return await jedanPoziv()
+      } catch (e: any) {
+        const ostalo = z.rokMs - (Date.now() - t0)
+        if (pokusaja >= MAX_POKUSAJA || istekao || ostalo <= PAUZA_MS || !jeMreznaGreska(e)) throw e
+        await new Promise(res => setTimeout(res, PAUZA_MS))
+        if (istekao) throw e
+      }
+    }
   })()
   posao.catch(() => {}) // zakašnjelo odbijanje nakon isteka roka ne smije postati unhandled rejection
   try {
@@ -117,6 +176,7 @@ export async function dohvatiMemoriju(z: MemorijaZahtjev): Promise<MemorijaRezul
     }
   } catch (e: any) {
     const poruka = String(e?.message || e).slice(0, 200)
+    r.vrstaGreske = vrstaKvara(e, istekao)
     r.greska = istekao ? `rok ${z.rokMs} ms istekao — odgovor bez memorije` : poruka
     if (z.nacin === 'on') {
       r.bezMemorije = istekao ? `rok ${sekunde(z.rokMs)} istekao`
@@ -126,6 +186,7 @@ export async function dohvatiMemoriju(z: MemorijaZahtjev): Promise<MemorijaRezul
     r.noviKljucevi = []
   } finally {
     clearTimeout(tajmer)
+    r.pokusaj = pokusaja
   }
   r.ms = Date.now() - t0
   return r

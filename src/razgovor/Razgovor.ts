@@ -25,7 +25,7 @@ import { internetCvora } from '../core/InternetCvora'
 import { argumentiGeminija } from './Izvrsitelj'
 import { neutralizirajIme, neutralizirajTekst, zatamniTajne } from './Ciscenje'
 import { autoMemorijaCC, sastaviIdentitet, type OpisAgenta } from './Identitet'
-import { dohvatiMemoriju, oznakaMemorije, type MemorijaRezultat } from './Memorija'
+import { dohvatiMemoriju, oznakaMemorije, zapisMemorije, type MemorijaRezultat } from './Memorija'
 import type { CiljRazgovora } from '../core/models/PrebaciSve'
 import { izvuciDokumente, provjeriDokument, type Marker } from './SendDoc'
 import { NAPOMENA_NAJAVE, NAPOMENA_ZADATKA, najavaBezIsporuke, tvrdnjaZadatka, uputaNastavkaNajave, uputaNastavkaOdbijenih, uputaNastavkaZadatka } from './Obecanje'
@@ -468,7 +468,8 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
         vecPoslano: new Set(ses?.memorija || []),
         fetchImpl: d.fetchImpl,
       })
-      if (mem.greska || mem.bezMemorije) log(`[razgovor] memorija (${c.kljuc}): ${mem.bezMemorije ? `🧠🚫 ${mem.bezMemorije}` : mem.greska}`)
+      const zapisMem = zapisMemorije(mem)
+      if (zapisMem) log(`[razgovor] memorija (${c.kljuc}): ${zapisMem}`)
     }
 
     // Što je bot u međuvremenu samo pročitao (poruke za drugoga), ako je iz ove sesije.
@@ -659,7 +660,7 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
               rokMs: s.memorijaRokMs, upit: cistiTekst, vecPoslano: new Set(), fetchImpl: d.fetchImpl,
             })))
             const blokovi = rez.map(m => m.blok).filter((b): b is string => !!b)
-            rez.forEach((m, i) => { if (m.greska) log(`[razgovor] ${c.kljuc}: dežurni, banka ${dodatne[i]}: ${m.greska}`) })
+            rez.forEach((m, i) => { const z = zapisMemorije(m); if (z) log(`[razgovor] ${c.kljuc}: dežurni, banka ${dodatne[i]}: ${z}`) })
             if (blokovi.length) promptDez = `${blokovi.join('\n\n')}\n\n${prompt}`
           }
           const t = await dz.pitaj(sustav, promptDez, TOKENA_DEZURNOG[razina])

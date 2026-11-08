@@ -15,7 +15,7 @@ import type { UlaznaPoruka } from '../src/razgovor/Kanal'
 import { pocinjeImenom, trebaOdgovoriti } from '../src/razgovor/Filtar'
 import { argumentiOvlasti, okolinaRazgovora } from '../src/razgovor/Ovlasti'
 import { izvuciDokumente, provjeriDokument } from '../src/razgovor/SendDoc'
-import { dohvatiMemoriju, oznakaMemorije } from '../src/razgovor/Memorija'
+import { dohvatiMemoriju, oznakaMemorije, zapisMemorije } from '../src/razgovor/Memorija'
 import { ocistiStareZapise, zapisiPotez } from '../src/razgovor/Zapis'
 import { sastaviIdentitet } from '../src/razgovor/Identitet'
 
@@ -327,6 +327,119 @@ describe('J11 — memorija (Hindsight, fail-open)', () => {
     expect(oznakaMemorije(r, true)).toBe('🧠')
     const prazno = await dohvatiMemoriju(zahtjev({ fetchImpl: (async () => new Response('{"results":[]}')) as any }))
     expect(prazno.bezMemorije).toBeNull()
+  })
+
+  // TASK-6035: na node-A port 17792 nije lokalni Hindsight nego obrnuti SSH tunel. Kad tunel
+  // prekine vezu, poziv padne ODMAH („The socket connection was closed unexpectedly") — veći rok
+  // tu ne pomaže, pa ide jedan ponovni pokušaj. Istek roka i HTTP greška se NE ponavljaju.
+  describe('TASK-6035 — prekinuta veza = jedan ponovni pokušaj', () => {
+    test('(a) prvi poziv baca mrežnu grešku, drugi uspije → blok postoji, pokusaj=2', async () => {
+      let pozivi = 0
+      const f = (async () => {
+        if (++pozivi === 1) throw new Error('The socket connection was closed unexpectedly')
+        return new Response(JSON.stringify({ results: [{ id: 'a', text: 'Ploča ima 12 otvorenih zadataka.' }] }))
+      }) as any
+      const r = await dohvatiMemoriju(zahtjev({ rokMs: 5000, fetchImpl: f }))
+      expect(pozivi).toBe(2)
+      expect(r.pokusaj).toBe(2)
+      expect(r.blok).toContain('12 otvorenih')
+      expect(r.bezMemorije).toBeNull()
+      expect(r.vrstaGreske).toBeNull()
+    })
+
+    test('(b) oba pokušaja padnu → bezMemorije, točno 2 poziva (bez beskonačne petlje)', async () => {
+      let pozivi = 0
+      const f = (async () => { pozivi++; throw new Error('ECONNRESET') }) as any
+      const t0 = Date.now()
+      const r = await dohvatiMemoriju(zahtjev({ rokMs: 5000, fetchImpl: f }))
+      expect(pozivi).toBe(2)
+      expect(r.pokusaj).toBe(2)
+      expect(r.blok).toBeNull()
+      expect(r.bezMemorije).toBe('Hindsight nedostupan (ECONNRESET)')
+      expect(r.vrstaGreske).toBe('mreza')
+      expect(Date.now() - t0).toBeLessThan(2000)
+    })
+
+    test('(c) istek roka se NE ponavlja — jedan poziv, vrstaGreske=rok', async () => {
+      let pozivi = 0
+      const spor = ((_: any, init: any) => { pozivi++; return new Promise((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => rej(new Error('abort')))
+      }) }) as any
+      const r = await dohvatiMemoriju(zahtjev({ rokMs: 200, fetchImpl: spor }))
+      expect(pozivi).toBe(1)
+      expect(r.pokusaj).toBe(1)
+      expect(r.vrstaGreske).toBe('rok')
+      expect(r.bezMemorije).toBe('rok 0,2 s istekao')
+    })
+
+    test('(d) HTTP 500 se NE ponavlja — jedan poziv, vrstaGreske=http', async () => {
+      let pozivi = 0
+      const f = (async () => { pozivi++; return new Response('x', { status: 500 }) }) as any
+      const r = await dohvatiMemoriju(zahtjev({ rokMs: 5000, fetchImpl: f }))
+      expect(pozivi).toBe(1)
+      expect(r.pokusaj).toBe(1)
+      expect(r.vrstaGreske).toBe('http')
+      expect(r.bezMemorije).toBe('Hindsight nedostupan (HTTP 500)')
+    })
+
+    test('ponovni pokušaj ostaje UNUTAR ukupnog roka — rok ga presiječe', async () => {
+      let pozivi = 0
+      const f = ((_: any, init: any) => {
+        if (++pozivi === 1) return Promise.reject(new Error('ECONNRESET'))
+        return new Promise((_res, rej) => init?.signal?.addEventListener('abort', () => rej(new Error('abort'))))
+      }) as any
+      const t0 = Date.now()
+      const r = await dohvatiMemoriju(zahtjev({ rokMs: 600, fetchImpl: f }))
+      const proslo = Date.now() - t0
+      expect(pozivi).toBe(2)
+      expect(proslo).toBeGreaterThanOrEqual(550)
+      expect(proslo).toBeLessThan(1100)
+      expect(r.vrstaGreske).toBe('rok')
+      expect(r.blok).toBeNull()
+    })
+
+    // Kad do roka nema mjesta ni za pauzu, drugi poziv nema smisla — a razlog mora ostati
+    // istinit: „prekinuta veza", ne „rok istekao" (inače bi dijagnoza vodila na pogrešan trag).
+    test('rok kraći od pauze → bez ponovnog pokušaja, razlog ostaje mreža', async () => {
+      let pozivi = 0
+      const f = (async () => { pozivi++; throw new Error('ECONNRESET') }) as any
+      const r = await dohvatiMemoriju(zahtjev({ rokMs: 200, fetchImpl: f }))
+      expect(pozivi).toBe(1)
+      expect(r.pokusaj).toBe(1)
+      expect(r.vrstaGreske).toBe('mreza')
+      expect(r.bezMemorije).toBe('Hindsight nedostupan (ECONNRESET)')
+    })
+
+    test('uspjeh iz prvog pokušaja → pokusaj=1', async () => {
+      const f = (async () => new Response(JSON.stringify({ results: [{ id: 'a', text: 'činjenica' }] }))) as any
+      const r = await dohvatiMemoriju(zahtjev({ fetchImpl: f }))
+      expect(r.pokusaj).toBe(1)
+      expect(r.vrstaGreske).toBeNull()
+    })
+
+    // Zapis mora razlikovati „prekinuta veza" od „istek roka" — danas se u dnevniku vidjela
+    // samo poruka, pa se iz njega nije moglo zaključiti pomaže li veći rok.
+    test('zapisMemorije nosi broj pokušaja i vrstu kvara', async () => {
+      const mreza = await dohvatiMemoriju(zahtjev({ rokMs: 5000, fetchImpl: (async () => { throw new Error('ECONNRESET') }) as any }))
+      expect(zapisMemorije(mreza)).toBe('🧠🚫 Hindsight nedostupan (ECONNRESET) · pokušaja 2, vrsta mreza')
+
+      const spor = ((_: any, init: any) => new Promise((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => rej(new Error('abort')))
+      })) as any
+      const rok = await dohvatiMemoriju(zahtjev({ rokMs: 200, fetchImpl: spor }))
+      expect(zapisMemorije(rok)).toBe('🧠🚫 rok 0,2 s istekao · pokušaja 1, vrsta rok')
+
+      const http = await dohvatiMemoriju(zahtjev({ nacin: 'shadow', fetchImpl: (async () => new Response('x', { status: 500 })) as any }))
+      expect(zapisMemorije(http)).toBe('Hindsight HTTP 500 · pokušaja 1, vrsta http')
+
+      const ok = await dohvatiMemoriju(zahtjev({ fetchImpl: (async () => new Response('{"results":[]}')) as any }))
+      expect(zapisMemorije(ok)).toBeNull()
+    })
+
+    test('kad se ne zove Hindsight (off / bez adrese) pokusaj=0', async () => {
+      expect((await dohvatiMemoriju(zahtjev({ nacin: 'off' }))).pokusaj).toBe(0)
+      expect((await dohvatiMemoriju(zahtjev({ url: '' }))).pokusaj).toBe(0)
+    })
   })
 
   test('shadow i off nikad ne nose oznaku (memorija modelu ionako ne ide)', async () => {
