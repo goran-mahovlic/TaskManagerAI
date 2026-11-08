@@ -1933,8 +1933,17 @@ function detectProjectId(text: string): string | undefined {
     // 28 ih je padalo u ULX5M i 9 u GATEMATE_ETH, nijedan u svoj projekt. Uzorak je isti kao
     // `TEKST_PRAVILA` (uvoz) i `PRAVILA_PROJEKTA` (ulazna vrata) — tri mape, jedna istina.
     [/serdes|cc_serdes|\bprbs\b|eye ?scan|link_gate|rx_cdr|tx_amp|outdiv|ulx5m-?m2|ulx4m|open ?cologne-?pcie|openpcie|\bpcie\b|rx_eye_meas|tuning_5g|backplane/i, 'PRJ-051'],
-    [/gatemate|ksz9031|ksz.?903/i, 'GATEMATE_ETH'],
-    [/ulx5m|ulx3s|litex|rgmii/i, 'ULX5M'],
+    // TASK-6045 (nalaz TASK-6044): PRESUDA — GATEMATE_ETH je ŽIV, ali UZAK projekt: KSZ9031/
+    // IOBUF sloj u repoima `ksz9031-gatemate` i `gatemate-iobuf-bug`, ne cijela pločica.
+    // Stari uzorak /gatemate|ksz9031/ je KRAO jer ULX5M-GS NOSI GateMate FPGA: 20 od 40
+    // najnovijih ULX5M zadataka (Linux SoC, DVI, SD, DFU) padalo je u GATEMATE_ETH, a ULX5M
+    // je u vlastitom projektu ostajao na 11/40. Uzak uzorak (imena repoa + oznaka projekta)
+    // mjeren 08.11.2026.: pokriva 7/9 zadataka GATEMATE_ETH, krade 0/40 iz ULX5M i 0/40 iz
+    // PRJ-051. Zato „gatemate"/„ksz9031" prelaze u ULX5M pravilo — ista podjela stoji u
+    // `PRAVILA_PROJEKTA` (vrata) i `pravila` u uvozu; tri mape, jedna istina.
+    // Dokaz: tools/zadaci/provjeri_klasifikator_projekta.py --projekt GATEMATE_ETH | ULX5M
+    [/ksz9031-gatemate|gatemate-iobuf|gatemateeth/i, 'GATEMATE_ETH'],
+    [/ulx5m|ulx3s|gatemate|ksz9031|litex|rgmii/i, 'ULX5M'],
     [/emc.?web|flask.?emc|emc.*app.*raspberry|emc.*pi/i, 'EMC_WEBAPP'],
     [/regoc|v4\.4|daemon|agent.*system|taskmanager|spawn.*agent|zod|vizualizac/i, 'REGOC_SYSTEM'],
     [/intergalaktik/i, 'INTERGALAKTIK'],

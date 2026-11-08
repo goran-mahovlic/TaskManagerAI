@@ -58,6 +58,17 @@ export const PRAVILA_PROJEKTA: PraviloProjekta[] = [
   // Mjereno 08.11.2026.: 230 od 233 zadatka sa „serdes" u naslovu je u PRJ-051, a jedno
   // spojeno pravilo slalo je svaki novi SerDes zadatak s ulaznih vrata u ULX5M.
   { uzorak: re('serdes|cc_serdes|\\bprbs\\b|eye ?scan|link_gate|rx_cdr|tx_amp|outdiv|ulx5m-?m2|ulx4m|open ?cologne-?pcie|openpcie|\\bpcie\\b|rx_eye_meas|tuning_5g|backplane'), projekt: 'PRJ-051' },
+  // TASK-6045 (nalaz TASK-6044): PRESUDA — GATEMATE_ETH je ŽIV, ali UZAK projekt: KSZ9031/
+  // IOBUF sloj u repoima `ksz9031-gatemate` i `gatemate-iobuf-bug`, ne cijela pločica.
+  // Vrata ga dotad NISU poznavala — svih 8 njegovih zadataka s „gatemate" u tekstu išlo je
+  // u ULX5M, pa projekt s ploče nije bio dosežan nijednim ulazom.
+  // Uzorak je UZAK namjerno: „gatemate" sam znači pločicu ULX5M-GS (ona NOSI GateMate FPGA),
+  // pa široko pravilo preuzme cijeli ULX5M — upravo to je radio daemon (20/40). Zato ostaju
+  // samo imena repoa i oznaka projekta, a „gatemate|ksz9031" i dalje vode u ULX5M.
+  // Mjereno 08.11.2026.: pokriva 7/9 zadataka GATEMATE_ETH, krade 0/40 iz ULX5M i 0/40 iz
+  // PRJ-051. Isti red stoji u `detectProjectId` (daemon) i u `pravila` uvoza — tri mape,
+  // jedna istina. Dokaz: tools/zadaci/provjeri_klasifikator_projekta.py --projekt <ID>
+  { uzorak: re('ksz9031-gatemate|gatemate-iobuf|gatemateeth'), projekt: 'GATEMATE_ETH' },
   { uzorak: re('ulx5m|gatemate|ksz9031|rgmii|\\blitex\\b'), projekt: 'ULX5M' },
   { uzorak: re('ulx3s|reach|rohs'), projekt: 'PRJ-057' },
   { uzorak: re('piper|\\btts\\b|voice studio|naglas|glasovn'), projekt: 'PRJ-035' },
