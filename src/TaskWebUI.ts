@@ -38,6 +38,8 @@ import { saveModelConfig } from './core/models/ModelConfigWriter'
 import { prebaciSve, vratiPrebacivanje, stanjePrebacivanja, IZUZETE_KOMPONENTE } from './core/models/PrebaciSve'
 import { modeliGeminija, ukljuciGoogleZaCilj } from './core/models/GeminiModeli'
 import { ISTAKNUTI_OPENROUTER, istaknutiNaVrh } from './core/models/IstaknutiModeli'
+import { claudeModeliZaCli, verzijaClaudeCli } from './core/models/ClaudeModeli'
+import { nadjiClaude } from './razgovor/Izvrsitelj'
 // TASK-4967/4972: RAG s dva pozadinska sustava (ChromaDB / pgvector / dual), GAP F13.
 import { getRAGBackendService } from './RAGBackendService'
 // TASK-4815: jedan parser agentova izlaza za ploču i kanale (GAP F5).
@@ -8388,7 +8390,14 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
       'claude-opus-4-6-20250514': 'Opus 4.6',
       'claude-sonnet-4-5-20250929': 'Sonnet 4.5',
       'claude-sonnet-4-6-20250514': 'Sonnet 4.6',
-      'claude-haiku-4-5-20251001': 'Haiku 4.5'
+      'claude-haiku-4-5-20251001': 'Haiku 4.5',
+      'claude-opus-5-5': 'Opus 5.5',
+      'claude-opus-5': 'Opus 5',
+      'claude-opus-4-8': 'Opus 4.8',
+      'claude-opus-4-7': 'Opus 4.7',
+      'claude-sonnet-5': 'Sonnet 5',
+      'claude-fable-5-1': 'Fable 5.1',
+      'claude-fable-5': 'Fable 5'
     };
 
     function fmtTokens(n) {
@@ -11473,7 +11482,11 @@ function getEffectiveModels(): typeof AVAILABLE_MODELS {
     const kd = join(H, '.kimi-code/oauth')
     if (existsSync(kd)) { try { if (readdirSync(kd).length > 0) extra.push({ spec: 'kimicli:kimi-k2', provider: 'kimicli', model: 'kimi-k2', tier: 'strong', label: 'Kimi K2 (login)', spawnable: true }) } catch {} }
   } catch {}
-  return [...AVAILABLE_MODELS, ...extra]
+  // TASK-6031: izričite generacije (Opus 5/4.8/4.7, Sonnet 5, Fable …) odmah iza aliasa — samo one
+  // koje instalirani `claude` CLI podržava (Opus 5.5 traži ≥ 2.1.280, Fable 5.1 ≥ 2.1.251).
+  const i = AVAILABLE_MODELS.findIndex(m => m.spec === 'anthropic:claude-opus-4-6')
+  const izriciti = claudeModeliZaCli(verzijaClaudeCli(nadjiClaude()))
+  return [...AVAILABLE_MODELS.slice(0, i), ...izriciti, ...AVAILABLE_MODELS.slice(i), ...extra]
 }
 
 // Učitaj trenutne per-agent override-e iz model-config.json (model-agnostic SSoT).
@@ -11543,7 +11556,7 @@ async function buildModelsAvailable(): Promise<{ providers: any[]; models: any[]
 
   // Anthropic — pretplata, bez dodatnog setupa
   const anthEnabled = provCfg.anthropic?.enabled !== false
-  const anthModels = AVAILABLE_MODELS.filter(m => m.provider === 'anthropic')
+  const anthModels = getEffectiveModels().filter(m => m.provider === 'anthropic')
   providers.push({
     id: 'anthropic', name: 'Anthropic (Claude)', nameKey: 'cfg_prov_ime_anthropic', kind: 'subscription',
     needsSetup: false, enabled: anthEnabled, reachable: anthEnabled,
