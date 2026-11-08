@@ -54,3 +54,41 @@ export function uputaNastavkaOdbijenih(odbijeni: { ime: string; putanja: string;
     (poslani.length ? `Ove datoteke se već šalju — ne ponavljaj ih: ${poslani.join(', ')}. ` : '') +
     'Napiši CIJELI konačni odgovor za korisnika (prethodni nije stigao).\n[/NASTAVAK SUSTAVA]'
 }
+
+// ─── Tvrdnja o otvorenom zadatku (TASK-6029) ─────────────────────────────────
+// node-A 08.11.2026. (potez TASK-453): Šaban je pozvao ugrađeni alat TaskCreate (interni popis
+// sesije, ne ploča) i javio „✅ Otvorio sam zadatak (ploča PRJ-034)" — POST /api/tasks nikad nije
+// poslan. Tvrdnja se provjerava prema ploči: bez ID-a koji na ploči postoji ista sesija dobiva nastavak.
+
+const TVRDNJE_ZADATKA: readonly RegExp[] = [
+  // „otvorio sam zadatak", „napravila sam novi zadatak", „otvorili smo zadatke"
+  new RegExp(`${P}(?:otvori|kreira|napravi|stvori|doda)(?:o|la|li)\\s+(?:sam|smo)\\s+(?:(?:novi|jedan|tvoj|taj)\\s+)?zadat(?:ak|ke|ka)${K}`, 'iu'),
+  // „zadatak je otvoren", „zadatak otvoren:"
+  new RegExp(`${P}zadatak\\s+(?:je\\s+)?(?:otvoren|kreiran|stvoren|napravljen)${K}`, 'iu'),
+  // „otvoren je zadatak"
+  new RegExp(`${P}(?:otvoren|kreiran|stvoren|napravljen)\\s+je\\s+(?:novi\\s+)?zadatak${K}`, 'iu'),
+  // engleski
+  /\b(?:task|ticket)\b[^.!?\n]{0,30}\b(?:created|opened)\b/i,
+  /\b(?:i(?:'ve| have)?\s+)?(?:created|opened)\s+(?:a\s+|the\s+)?(?:new\s+)?(?:task|ticket)\b/i,
+]
+
+/** Tvrdi li tekst da je zadatak otvoren; `ids` = navedeni TASK-ID-evi (prazno = bez ID-a). `null` = nema tvrdnje. */
+export function tvrdnjaZadatka(tekst: string): { ids: string[] } | null {
+  const t = tekst.replace(/\s+/g, ' ').replace(/„[^“”"]{0,300}[“”"]|"[^"]{0,300}"|“[^”]{0,300}”|`[^`]{0,300}`/g, ' ')
+  if (!TVRDNJE_ZADATKA.some(r => r.test(t))) return null
+  return { ids: [...new Set(t.match(/\bTASK-\d+\b/g) || [])] }
+}
+
+/** Vidljiva napomena kad tvrdnja ostane neprovjerena i nakon nastavka (ili nastavka nije bilo). */
+export const NAPOMENA_ZADATKA =
+  '⚠ Ovaj odgovor tvrdi da je zadatak otvoren, ali ga nije na ploči — provjeri ploču prije nego se na to osloniš.'
+
+/** Nastavak sesije kad odgovor tvrdi otvoren zadatak kojeg na ploči nema. */
+export function uputaNastavkaZadatka(api: string): string {
+  const a = api.replace(/\/+$/, '')
+  return '[NASTAVAK SUSTAVA — tvoj prethodni odgovor NIJE poslan korisniku]\n' +
+    'Odgovor tvrdi da je zadatak otvoren, ali zadatak nije na ploči (nijedan navedeni TASK-ID ne postoji, ili ID nije naveden). ' +
+    'Ugrađeni popisi zadataka (TaskCreate, TodoWrite) NISU ploča. ' +
+    `Otvori ga sada: curl -s -X POST ${a}/api/tasks -H 'Content-Type: application/json' -d '{…}', provjeri curl -s ${a}/api/tasks/<ID> i navedi ID u odgovoru — ` +
+    'ili pošteno reci da zadatak nije otvoren. Napiši CIJELI konačni odgovor za korisnika (prethodni nije stigao).\n[/NASTAVAK SUSTAVA]'
+}

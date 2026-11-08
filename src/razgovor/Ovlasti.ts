@@ -107,10 +107,17 @@ export const ALATI_RAZINE: Record<Exclude<Ovlasti, 'puno'>, string[]> = {
  */
 const IZOLACIJA = ['--setting-sources', '', '--strict-mcp-config']
 
+/**
+ * TASK-6029: ugrađeni popisi zadataka sesije NISU ploča — node-A 08.11.: Šaban je pozvao TaskCreate
+ * („Task #1 created") i javio „Otvorio sam zadatak", a na ploči ga nije bilo. Sesija ih ne vidi.
+ */
+export const INTERNI_POPISI = ['TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'TodoWrite'] as const
+const BEZ_POPISA = ['--disallowedTools', INTERNI_POPISI.join(',')]
+
 export function argumentiOvlasti(razina: Ovlasti, o: OvlastiOpcije): string[] {
   const deny = [...zabrane(o), ...zabranePisanja(o.radniDir, o.zasticene)]
   if (razina === 'puno') {
-    return [...IZOLACIJA, '--dangerously-skip-permissions', '--settings', JSON.stringify({ permissions: { deny } })]
+    return [...IZOLACIJA, ...BEZ_POPISA, '--dangerously-skip-permissions', '--settings', JSON.stringify({ permissions: { deny } })]
   }
   // Izmjereno 06.10.2026. (TASK-5279): bez `--tools` sesija na razini `citanje` vidi i bez
   // pitanja koristi ListAgents/SendMessage (poruka drugoj lokalnoj Claude sesiji punih prava),
@@ -129,6 +136,7 @@ export function argumentiOvlasti(razina: Ovlasti, o: OvlastiOpcije): string[] {
   }
   return [
     ...IZOLACIJA,
+    ...BEZ_POPISA,
     '--permission-mode', 'default',
     '--tools', ALATI_RAZINE[razina].join(','),
     '--allowedTools', alati.join(' '),

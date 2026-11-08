@@ -217,6 +217,8 @@ export function sklopiRazgovor(o: SklapanjeOpcije): RazgovorSloj {
     botKanal: () => ({ jeZaustavljen: c => botKanal.jeZaustavljen(c), prenesi: u => botKanal.prenesi(u), ovlasti: () => bkPostavke().ovlasti }),
     ragUkljucen: () => { try { return loadMemoryConfig().rag.enabled } catch { return null } },
     zadaci,
+    // TASK-6029: tvrdnja „otvorio sam zadatak" se provjerava na istoj ploči.
+    ...(o.ploca ? { zadatakPostoji: (id: string) => { try { return o.ploca!.status(id) !== null } catch { return null } } } : {}),
     // TASK-5359: rezervni model iz `dezurni.json` paketa — bez mosta glavnog sustava.
     dezurni: o.dezurni || dezurniRazgovora(),
     // TASK-077: dojava potrošnje poslije svakog odgovora u Telegram chat (sesija razgovora nema Stop kuku);

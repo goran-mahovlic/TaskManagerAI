@@ -95,6 +95,7 @@ function okolina(o: Partial<RazgovorPostavke> = {}, dodatno: Partial<RazgovorOvi
     env: { PATH: '/bin' },
     log: () => {},
     zadaci,
+    zadatakPostoji: id => ploca.status(id) !== null,
     botKanal: () => ({ jeZaustavljen: () => false, ovlasti: () => 'citanje', prenesi: async (u: any) => (prijenos === 'poslano' && !String(u.tekst).includes('@drugiAI_bot') ? 'bez-spomena' : prijenos) as any }),
     ...dodatno,
   })
@@ -552,5 +553,125 @@ describe('TASK-6023 — nastavak iste sesije', () => {
     })
     expect(t).toContain('/h/app/tmp/projekti')
     expect(t).toMatch(/ne završavaj (odgovor )?obećanjem/i)
+  })
+})
+
+// ─── TASK-6029: „otvorio sam zadatak" bez zadatka na ploči ──────────────────────────────
+//
+// node-A 08.11.2026. (potez TASK-453): vlasnik „otvori zadatak za high res render", Šaban je pozvao
+// ugrađeni Claude Code alat TaskCreate („Task #1 created successfully" — interni popis sesije, ne
+// ploča) i javio „✅ Otvorio sam zadatak (ploča PRJ-034)". POST /api/tasks nikad nije poslan.
+
+describe('TASK-6029 — tvrdnja o otvorenom zadatku (prepoznavanje)', () => {
+  test('tvrdnje otvaranja i ID-evi', async () => {
+    const { tvrdnjaZadatka } = await import('../src/razgovor/Obecanje')
+    expect(tvrdnjaZadatka('✅ Otvorio sam zadatak (ploča PRJ-034) za high res render.')).toEqual({ ids: [] })
+    expect(tvrdnjaZadatka('Otvorila sam zadatak TASK-455 za render.')).toEqual({ ids: ['TASK-455'] })
+    expect(tvrdnjaZadatka('Zadatak je otvoren: TASK-12, nositelj jelena.')).toEqual({ ids: ['TASK-12'] })
+    expect(tvrdnjaZadatka('Otvoren je zadatak TASK-7.')).toEqual({ ids: ['TASK-7'] })
+    expect(tvrdnjaZadatka('Napravio sam novi zadatak na ploči.')).toEqual({ ids: [] })
+    expect(tvrdnjaZadatka('Task TASK-9 created on the board.')).toEqual({ ids: ['TASK-9'] })
+  })
+  test('ostalo nije tvrdnja otvaranja', async () => {
+    const { tvrdnjaZadatka } = await import('../src/razgovor/Obecanje')
+    for (const t of [
+      'Mogu otvoriti zadatak ako želiš.',
+      'Zadatak TASK-455 je u radu, render traje ~40 min.',
+      'Nisam otvorio zadatak — reci nositelja.',
+      'Neću napisati „Otvorio sam zadatak" jer nije istina.',
+      'Na ploči je 5 otvorenih zadataka.',
+    ]) expect({ t, r: tvrdnjaZadatka(t) }).toEqual({ t, r: null })
+  })
+})
+
+describe('TASK-6029 — interni popisi zadataka su isključeni iz sesije', () => {
+  test.each(['citanje', 'rad', 'puno'] as const)('%s: --disallowedTools TaskCreate/TaskUpdate/TaskList/TaskGet/TodoWrite', async razina => {
+    const { argumentiOvlasti, INTERNI_POPISI } = await import('../src/razgovor/Ovlasti')
+    const a = argumentiOvlasti(razina, { port: 17781, radniDir: '/r', tmHome: '/t', home: '/h' })
+    const i = a.indexOf('--disallowedTools')
+    expect(i).toBeGreaterThan(-1)
+    const zabranjeni = a[i + 1]!.split(',')
+    for (const t of ['TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'TodoWrite']) expect(zabranjeni).toContain(t)
+    expect(zabranjeni).toEqual([...INTERNI_POPISI])
+  })
+  test('zahtjev razgovora nosi zabranu (i nastavak iste sesije)', async () => {
+    const o = okolina({ ovlasti: 'puno' })
+    o.izv.odgovori = [{ resultText: 'Otvorio sam zadatak.' }, { resultText: 'Zadatak nije otvoren.' }]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    for (const z of o.izv.zahtjevi) expect(z.extra?.args).toContain('--disallowedTools')
+  })
+})
+
+describe('TASK-6029 — nastavak kad zadatka nema na ploči', () => {
+  test('„Otvorio sam zadatak" bez POST-a → JEDAN nastavak iste sesije, korisnik dobije samo konačni odgovor', async () => {
+    const logovi: string[] = []
+    const o = okolina({ ovlasti: 'puno' }, { log: r => logovi.push(r) })
+    o.izv.odgovori = [
+      { resultText: '✅ Otvorio sam zadatak (ploča PRJ-034) za high res render.' },
+    ]
+    // nastavak „otvori" zadatak (model bi POST-ao na ploču) i javi njegov ID
+    let novi = ''
+    const run = o.izv.run.bind(o.izv)
+    o.izv.run = async (req: ExecRequest) => {
+      if (o.izv.zahtjevi.length === 1) {
+        novi = o.ploca.stvori({ naslov: 'render', opis: '', oznake: [], autor: 'Šaban' })
+        o.izv.odgovori = [{ resultText: `Ispravak: zadatak NIJE bio otvoren na ploči. Sad je otvoren: ${novi}.` }]
+      }
+      return run(req)
+    }
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.izv.zahtjevi.length).toBe(2)
+    expect(o.izv.zahtjevi[1]!.extra?.resume).toBe('S1')
+    expect(o.izv.zahtjevi[1]!.prompt).toContain('/api/tasks')
+    expect(o.izv.zahtjevi[1]!.prompt).toContain('nije na ploči')
+    const sve = o.kanal.tekstovi.join('\n')
+    expect(sve).not.toContain('PRJ-034')
+    expect(sve).toContain(novi)
+    expect(sve).not.toContain('⚠')
+    expect(logovi.some(l => l.includes('nastavak') && l.includes('zadatak'))).toBe(true)
+    const dan = readFileSync(join(mapa, 'razgovor', 'telegram', '-511', `${new Date().toISOString().slice(0, 10)}.jsonl`), 'utf-8')
+    expect(dan).toContain('"nastavak":"zadatak"')
+  })
+
+  test('nepostojeći ID → nastavak; ni nastavak ne otvori → vidljiva napomena ⚠', async () => {
+    const o = okolina({ ovlasti: 'puno' })
+    o.izv.odgovori = [
+      { resultText: 'Otvorio sam zadatak TASK-999.' },
+      { resultText: 'Zadatak je otvoren: TASK-999.' },
+      { resultText: 'treći poziv ne smije postojati' },
+    ]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.izv.zahtjevi.length).toBe(2)
+    const sve = o.kanal.tekstovi.join('\n')
+    expect(sve).toContain('⚠')
+    expect(sve).toContain('nije na ploči')
+  })
+
+  test('ID koji postoji na ploči → bez nastavka', async () => {
+    const o = okolina({ ovlasti: 'puno' })
+    const id = o.ploca.stvori({ naslov: 'render', opis: '', oznake: [], autor: 'Šaban' })
+    o.izv.odgovori = [{ resultText: `Otvorio sam zadatak ${id} za high res render.` }]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.izv.zahtjevi.length).toBe(1)
+    expect(o.kanal.tekstovi.join('\n')).not.toContain('⚠')
+  })
+
+  test('ploča nedostupna za provjeru (nema zadatakPostoji) → bez nastavka i bez lažne uzbune', async () => {
+    const o = okolina({ ovlasti: 'puno' }, { zadatakPostoji: undefined })
+    o.izv.odgovori = [{ resultText: 'Otvorio sam zadatak TASK-5.' }]
+    o.r.primi(por(), o.kanal)
+    await o.r.mirno()
+    expect(o.izv.zahtjevi.length).toBe(1)
+  })
+
+  test('identitet (puno): zadaci SAMO kroz API ploče, GET po ID-u prije javljanja; TaskCreate nije ploča', () => {
+    const t = sastaviIdentitet({ ime: 'Šaban', instalacija: 'node-A', ovlasti: 'puno', plocaUrl: 'http://127.0.0.1:17781', port: 17781 })
+    expect(t).toContain('SAMO kroz API ploče')
+    expect(t).toContain('curl -s http://127.0.0.1:17781/api/tasks/<ID>')
+    expect(t).toContain('TaskCreate')
   })
 })

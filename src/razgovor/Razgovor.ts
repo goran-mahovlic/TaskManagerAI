@@ -28,7 +28,7 @@ import { autoMemorijaCC, sastaviIdentitet, type OpisAgenta } from './Identitet'
 import { dohvatiMemoriju, oznakaMemorije, type MemorijaRezultat } from './Memorija'
 import type { CiljRazgovora } from '../core/models/PrebaciSve'
 import { izvuciDokumente, provjeriDokument, type Marker } from './SendDoc'
-import { NAPOMENA_NAJAVE, najavaBezIsporuke, uputaNastavkaNajave, uputaNastavkaOdbijenih } from './Obecanje'
+import { NAPOMENA_NAJAVE, NAPOMENA_ZADATKA, najavaBezIsporuke, tvrdnjaZadatka, uputaNastavkaNajave, uputaNastavkaOdbijenih, uputaNastavkaZadatka } from './Obecanje'
 import { GLAS_ZADANI_URL, OZNAKA_TTS_KVAR, sintetizirajGovor, tekstZaGovor, trebaGlasovniOdgovor } from './Glas'
 import { ocistiStareZapise, zapisiPotez } from './Zapis'
 import type { ZadaciRazgovora } from './ZadatakRazgovora'
@@ -95,6 +95,11 @@ export interface RazgovorOvisnosti {
   posta?: () => { mapa: string; stanje: string; cli: string } | null
   /** Trag razgovora na ploči čvora (TASK-5337); bez njega razgovor ne otvara zadatke. */
   zadaci?: ZadaciRazgovora
+  /**
+   * TASK-6029: postoji li zadatak na ploči (`null` = ne zna se). Bez njega se tvrdnja
+   * „otvorio sam zadatak" ne provjerava.
+   */
+  zadatakPostoji?: (id: string) => boolean | null
   sat?: () => number
   log?: (r: string) => void
   fetchImpl?: typeof fetch
@@ -742,19 +747,33 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
     // odbijenim SEND_DOC-om, dobiva JEDAN nastavak iste sesije (--resume) unutar ostatka roka.
     // Prethodni odgovor se ne šalje — korisnik dobiva konačni. Bez nastavka: vidljiva napomena.
     let najava = najavaBezIsporuke(odgovor) && zaSlanje.length === 0
-    let nastavak: 'najava' | 'odbijeno' | null = null
+    // TASK-6029: „otvorio sam zadatak" vrijedi samo uz TASK-ID koji postoji na ploči (trag razgovora
+    // se ne broji). Ploča koja ne zna odgovoriti (`null`) ne diže uzbunu.
+    const bezZadatka = (t: string): boolean => {
+      const tv = d.zadatakPostoji ? tvrdnjaZadatka(t) : null
+      if (!tv) return false
+      const trag = zr?.aktivni(c.kljuc)
+      const ishodi = tv.ids.filter(id => id !== trag).map(id => d.zadatakPostoji!(id))
+      return !ishodi.includes(true) && !ishodi.includes(null)
+    }
+    let lazniZadatak = bezZadatka(odgovor)
+    let nastavak: 'najava' | 'odbijeno' | 'zadatak' | null = null
     const moguNastavak = !botPotez && !dezurniPotez && !cilj.izvrsitelj && !!sessionId
-    if ((najava || odbijeni.length) && moguNastavak) {
-      const vrsta = odbijeni.length ? 'odbijeno' : 'najava'
+    if ((najava || odbijeni.length || lazniZadatak) && moguNastavak) {
+      const vrsta = odbijeni.length ? 'odbijeno' : lazniZadatak ? 'zadatak' : 'najava'
+      const opisVrste = { najava: 'najava bez isporuke', zadatak: 'zadatak nije na ploči', odbijeno: `odbijen SEND_DOC: ${odbijeni.map(o => o.ime).join(', ')}` }[vrsta]
       const preostaloMs = s.rokSek * 1000 - (sat() - t0)
       if (preostaloMs < MIN_NASTAVAK_MS) {
         log(`[razgovor] ${c.kljuc}: nastavak (${vrsta}) preskočen — ostalo ${Math.round(preostaloMs / 1000)} s roka`)
       } else {
-        const uputa = vrsta === 'odbijeno'
-          ? uputaNastavkaOdbijenih(odbijeni, mape.map(kratkaMapa), radniDir, zaSlanje.map(z => basename(z.putanja)))
-          : uputaNastavkaNajave()
-        log(`[razgovor] ${c.kljuc}: nastavak sesije ${sessionId} (${vrsta === 'najava' ? 'najava bez isporuke' : `odbijen SEND_DOC: ${odbijeni.map(o => o.ime).join(', ')}`})`)
-        konzola(`↻ ${s.ime || 'bot'} [${p.kanal}:${p.chatId}] nastavak iste sesije — ${vrsta === 'najava' ? 'odgovor je završio obećanjem bez isporuke' : `SEND_DOC odbijen (${odbijeni.map(o => `${o.ime}: ${o.razlog}`).join('; ')})`}`)
+        // Jedan nastavak pokriva sve razloge: svaki dobiva svoju uputu.
+        const uputa = [
+          ...(odbijeni.length ? [uputaNastavkaOdbijenih(odbijeni, mape.map(kratkaMapa), radniDir, zaSlanje.map(z => basename(z.putanja)))] : []),
+          ...(najava ? [uputaNastavkaNajave()] : []),
+          ...(lazniZadatak ? [uputaNastavkaZadatka(d.plocaUrl)] : []),
+        ].join('\n')
+        log(`[razgovor] ${c.kljuc}: nastavak sesije ${sessionId} (${opisVrste})`)
+        konzola(`↻ ${s.ime || 'bot'} [${p.kanal}:${p.chatId}] nastavak iste sesije — ${vrsta === 'najava' ? 'odgovor je završio obećanjem bez isporuke' : vrsta === 'zadatak' ? 'odgovor tvrdi otvoren zadatak kojeg nema na ploči' : `SEND_DOC odbijen (${odbijeni.map(o => `${o.ime}: ${o.razlog}`).join('; ')})`}`)
         let r2: ExecResult
         try { r2 = await d.izvrsitelj.run(zahtjev(sessionId, undefined, { prompt: uputa, timeoutMs: preostaloMs })) }
         catch (e: any) { r2 = { exitCode: 1, resultText: '', greska: String(e?.message || e) } }
@@ -770,6 +789,7 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
           zaSlanje = [...zaSlanje, ...novi]
           odgovor = iz2.tekst
           najava = najavaBezIsporuke(odgovor) && zaSlanje.length === 0
+          lazniZadatak = bezZadatka(odgovor)
           if (r2.sessionId && r2.sessionId !== sessionId && sesije[c.kljuc]) {
             sesije[c.kljuc]!.sessionId = r2.sessionId
             zapisiSesije(sesijePut, sesije)
@@ -777,13 +797,14 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
         } else {
           log(`[razgovor] ${c.kljuc}: nastavak nije uspio — ${zaKonzolu(r2.greska || `exit ${r2.exitCode}`, 200)}; ide prvi odgovor`)
         }
-        zr?.biljeska(c.kljuc, `↻ nastavak iste sesije (${vrsta === 'najava' ? 'najava bez isporuke' : 'odbijen SEND_DOC'}): ${nastavak ? 'odgovor zamijenjen konačnim' : 'nije uspio'}`)
+        zr?.biljeska(c.kljuc, `↻ nastavak iste sesije (${vrsta === 'odbijeno' ? 'odbijen SEND_DOC' : opisVrste}): ${nastavak ? 'odgovor zamijenjen konačnim' : 'nije uspio'}`)
       }
     }
     for (const o of odbijeni) {
       odgovor += `\n📎 dokument ${o.ime} nije poslan: ${o.razlog} (dopuštene mape: ${mape.map(kratkaMapa).join(', ')})`
     }
     if (najava) odgovor += `\n${NAPOMENA_NAJAVE}`
+    if (lazniZadatak) odgovor += `\n${NAPOMENA_ZADATKA}`
 
     const zt = zatamniTajne(odgovor)
     if (zt.zatamnjeno) log(`[razgovor] ${c.kljuc}: zatamnjeno ${zt.zatamnjeno} tajni u odgovoru`)
@@ -862,7 +883,7 @@ export function stvoriRazgovor(d: RazgovorOvisnosti): RazgovorJezgra {
     zapisiPotez(d.korijen, p.kanal, p.chatId, {
       ts: new Date(sat()).toISOString(), smjer: 'izlaz', tekst: odgovor, ...zajednicko,
       sessionId: sessionId || null, dokumenti: zaSlanje.length, ...(glas ? { glas } : {}),
-      ...(nastavak ? { nastavak } : {}), ...(najava ? { najavaBezIsporuke: true } : {}),
+      ...(nastavak ? { nastavak } : {}), ...(najava ? { najavaBezIsporuke: true } : {}), ...(lazniZadatak ? { zadatakNijeNaPloci: true } : {}),
       ...(lanac ? { lanac: { lanacId: lanac.lanacId, skok: lanac.skok } } : {}),
       ...(prijenos && prijenos !== 'bez-spomena' && prijenos !== 'iskljuceno' ? { prijenos } : {}),
     })
