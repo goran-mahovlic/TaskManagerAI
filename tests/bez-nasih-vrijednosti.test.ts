@@ -298,16 +298,51 @@ const PRAVILA: Pravilo[] = [
 
 interface Nalaz { pojava: number; datoteke: string[] }
 
+/**
+ * KEŠ OBILASKA (TASK-6051). Bez keša je ova brana rušila SVAKI prolaz Isporučitelja paketa:
+ * `prebroji` je čitala svaku praćenu datoteku ponovno za SVAKO pravilo (20 pravila × ~230
+ * datoteka), a test „osnovica nije zastarjela” ponavljao je cijeli obilazak još jednom —
+ * dakle ~9 200 `readFileSync` po prolazu. Na ovom stablu to je 2 849 ms (junit reporter,
+ * 10.11.2026.), a u koraku R4 Isporučitelja (svjež worktree, daemon pod opterećenjem)
+ * 5 135–5 586 ms → preko zadanog roka `bun test` od 5 000 ms. Ishod: 18 × `zapor-8` i
+ * 2 × `main-crven` u `data/isporuka.jsonl`, 27 pass / 1 fail, i nijedan popravak u main.
+ *
+ * Keš ne mijenja NI JEDNU izmjerenu brojku — ista datoteka u istom prolazu ima isti sadržaj,
+ * pa je drugo čitanje bilo čisti gubitak. Osnovice i zapor ostaju netaknuti.
+ */
+const KES_SADRZAJA = new Map<string, string | null>()
+/** Broj STVARNIH čitanja s diska; mjeri ga `test` niže (zapor nad samim obilaskom). */
+let brojCitanja = 0
+
+function citaj(rel: string): string | null {
+  const u = KES_SADRZAJA.get(rel)
+  if (u !== undefined) return u
+  brojCitanja++
+  let tekst: string | null
+  try { tekst = readFileSync(join(KORIJEN, rel), 'utf-8') } catch { tekst = null }
+  KES_SADRZAJA.set(rel, tekst)
+  return tekst
+}
+
+/** Nalaz po (uzorak + točan popis): zapor-testovi i test osnovice traže posve isto. */
+const KES_NALAZA = new Map<string, Nalaz>()
+
 function prebroji(uzorak: string, popis: string[]): Nalaz {
+  const kljuc = `${uzorak}\u0000${popis.join('\u0001')}`
+  const vec = KES_NALAZA.get(kljuc)
+  if (vec) return vec
   let pojava = 0
   const pogodjene: string[] = []
+  const re = new RegExp(uzorak, 'g')
   for (const rel of popis) {
-    let tekst: string
-    try { tekst = readFileSync(join(KORIJEN, rel), 'utf-8') } catch { continue }
-    const m = tekst.match(new RegExp(uzorak, 'g'))
+    const tekst = citaj(rel)
+    if (tekst === null) continue
+    const m = tekst.match(re)
     if (m && m.length) { pojava += m.length; pogodjene.push(rel) }
   }
-  return { pojava, datoteke: pogodjene.sort() }
+  const nalaz: Nalaz = { pojava, datoteke: pogodjene.sort() }
+  KES_NALAZA.set(kljuc, nalaz)
+  return nalaz
 }
 
 const POPIS = pratiGit(false)
@@ -361,6 +396,19 @@ describe('paket ne smije nositi naše vrijednosti (ADR-0001 §8)', () => {
     // Ne ruši build — samo govori. Zastarjela osnovica je tiho popuštanje brane, pa mora biti vidljiva.
     if (zaostalo.length) console.warn('ℹ️  osnovica je zastarjela:\n   ' + zaostalo.join('\n   '))
     expect(zaostalo.length).toBeGreaterThanOrEqual(0)
+    // Izričit rok uz keš (TASK-6051): brana koja pada na roku nije brana, nego šum — a Isporučitelj
+    // pad na roku (exit 124/null) vodi u `infra`, pa cijeli prolaz stoji. 20 s je rok R4 koraka.
+  }, 20_000)
+
+  /**
+   * ZAPOR NAD SAMIM OBILASKOM (TASK-6051). Pravila smiju rasti, broj čitanja s diska ne smije:
+   * svaka praćena datoteka čita se najviše JEDNOM po prolazu. Bez ovoga se vrijeme brane vraća
+   * na 20 × popis i rok 5 000 ms ponovno postaje kocka — točno kvar koji je zaustavio isporuku.
+   * Mora stajati ZADNJI u bloku: mjeri obilazak koji su gornji testovi već obavili.
+   */
+  test('skener čita svaku datoteku najviše jednom (inače zapor ruši rok isporuke)', () => {
+    expect(brojCitanja).toBeGreaterThan(50)                     // obilazak se stvarno dogodio
+    expect(brojCitanja).toBeLessThanOrEqual(POPIS_S_DOCS.length) // bez ponovnog čitanja po pravilu
   })
 })
 
@@ -434,16 +482,23 @@ const OSNOVICA_POPISI: string[] = [
  */
 const IZUZETO_OD_POPISA_TIMA = ['REGOC/', 'znanje/sustav/', 'regoc-system/']
 
+/** Uzorci imena se slažu jednom, ne po datoteci (TASK-6051: 11 imena × ~230 datoteka). */
+const RE_IMENA = NASA_IMENA.map(ime => new RegExp(`\\b${ime}\\b`))
+let kesPopisaTima: string[] | null = null
+
 function popisiTima(): string[] {
+  if (kesPopisaTima) return kesPopisaTima
   const pogodjene: string[] = []
   for (const rel of POPIS) {
     if (IZUZETO_OD_POPISA_TIMA.some(m => rel.startsWith(m))) continue
-    let tekst: string
-    try { tekst = readFileSync(join(KORIJEN, rel), 'utf-8').toLowerCase() } catch { continue }
-    const nadena = NASA_IMENA.filter(ime => new RegExp(`\\b${ime}\\b`).test(tekst))
-    if (nadena.length >= 3) pogodjene.push(rel)
+    const tekst = citaj(rel)?.toLowerCase()
+    if (tekst === undefined || tekst === null) continue
+    let nadena = 0
+    for (const re of RE_IMENA) if (re.test(tekst)) nadena++
+    if (nadena >= 3) pogodjene.push(rel)
   }
-  return pogodjene.sort()
+  kesPopisaTima = pogodjene.sort()
+  return kesPopisaTima
 }
 
 describe('strukturna brana — naš tim ugrađen kao popis, ne kao tekst (N1)', () => {
