@@ -5,7 +5,7 @@
 import { describe, test, expect } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import {
-  jeArhiviran, razlogArhive, arhiviraniProjekti, skrijArhivirane, skriptaArhive, ugradiArhivu, OZNAKA_SKRIPTE_ARHIVE, saOznakomArhive,
+  jeArhiviran, razlogArhive, razlogSkrivanja, povezaniSArhivom, arhiviraniProjekti, skrijArhivirane, skriptaArhive, ugradiArhivu, OZNAKA_SKRIPTE_ARHIVE, saOznakomArhive,
   citajSakrijArhivu, postaviSakrijArhivu, povijestSakrijArhivu, parsirajSakrij, SAKRIJ_ARHIVU_KLJUC,
 } from '../src/core/ArhivaPrikaz'
 
@@ -38,7 +38,7 @@ describe('jeArhiviran', () => {
     expect(on.zadaci.length).toBe(30)
     expect(on.zadaci.some(jeArhiviran)).toBe(false)
     const off = skrijArhivirane(zadaci, false)
-    expect(off).toEqual({ zadaci, skriveno: 0, oznaka: 0, projekt: 0 })
+    expect(off).toEqual({ zadaci, skriveno: 0, oznaka: 0, projekt: 0, povezani: 0 })
     expect(off.zadaci).toBe(zadaci)
   })
   test('arhivirani projekt (projects.status = archived): skriven bez oznake, brojač razdvaja razlog', () => {
@@ -74,6 +74,59 @@ describe('jeArhiviran', () => {
   })
 })
 
+// TASK-6062 (c) POVEZANI: otvoren zadatak povezan s arhiviranim (blockedBy, blocks, parent:<ID>,
+// zajednički lanac:<x>) skriva se — tranzitivno; zatvoreni (completed/cancelled) se ne skrivaju i ne vode dalje.
+type Z = { id: string; status: string; title: string; tags?: string[]; blockedBy?: string[]; blocks?: string[]; projectId?: string }
+const z = (id: string, status: string, o: Partial<Z> = {}): Z => ({ id, status, title: id, tags: [], blockedBy: [], blocks: [], ...o })
+
+describe('povezani s arhiviranim (pravilo c)', () => {
+  // Umjetni lanac: A (arhiva, blocked) → B → C (blocks), D ima blockedBy A, E dijete (parent:C),
+  // F u istom lanac:x kao A, G zatvoren između A i H, I potpuno odvojen, J ciklus s B.
+  const lanac: Z[] = [
+    z('A', 'blocked', { tags: ['arhiva', 'lanac:x', 'voditelj-lanca'], blocks: ['B'] }),
+    z('B', 'blocked', { blockedBy: ['A'], blocks: ['C', 'J'] }),
+    z('C', 'pending', { blockedBy: ['B'] }),
+    z('D', 'in_progress', { blockedBy: ['A'] }),
+    z('E', 'pending', { tags: ['parent:C'] }),
+    z('F', 'pending', { tags: ['lanac:x'] }),
+    z('G', 'completed', { blockedBy: ['A'], blocks: ['H'] }),
+    z('H', 'pending', { blockedBy: ['G'] }),
+    z('I', 'blocked'),
+    z('J', 'blocked', { blockedBy: ['B'], blocks: ['B'] }),
+    z('K', 'cancelled', { blockedBy: ['A'] }),
+  ]
+  test('tranzitivno preko blocks/blockedBy/parent/lanac; zatvoreni prekidaju lanac; ciklus ne vrti', () => {
+    expect(povezaniSArhivom(lanac).sort()).toEqual(['B', 'C', 'D', 'E', 'F', 'J'])
+  })
+  test('veza u oba smjera: dijete arhiviranog roditelja i roditelj arhiviranog djeteta', () => {
+    expect(povezaniSArhivom([z('P', 'pending'), z('Q', 'blocked', { tags: ['parent:P', 'arhiva'] })])).toEqual(['P'])
+    expect(povezaniSArhivom([z('P', 'pending', { tags: ['arhiva'] }), z('Q', 'blocked', { tags: ['parent:P'] })])).toEqual(['Q'])
+  })
+  test('zatvoren arhivirani izvor i dalje skriva otvorene povezane; arhivirani projekt je izvor', () => {
+    expect(povezaniSArhivom([z('A', 'cancelled', { tags: ['arhiva'], blocks: ['B'] }), z('B', 'pending')])).toEqual(['B'])
+    expect(povezaniSArhivom([z('A', 'blocked', { projectId: 'P0', blocks: ['B'] }), z('B', 'pending')], ['P0'])).toEqual(['B'])
+    expect(povezaniSArhivom([z('A', 'blocked', { projectId: 'P0', blocks: ['B'] }), z('B', 'pending')], [])).toEqual([])
+  })
+  test('veza na nepostojeći zadatak ne ruši; bez arhiviranih prazno', () => {
+    expect(povezaniSArhivom([z('A', 'pending', { blockedBy: ['NEMA'], tags: ['parent:NEMA'] })])).toEqual([])
+    expect(povezaniSArhivom([])).toEqual([])
+  })
+  test('razlogSkrivanja: vlastiti razlog ima prednost pred povezanim', () => {
+    const pov = povezaniSArhivom(lanac)
+    expect(razlogSkrivanja(lanac[0], null, pov)).toBe('oznaka')
+    expect(razlogSkrivanja(lanac[1], null, pov)).toBe('povezani')
+    expect(razlogSkrivanja(lanac[8], null, pov)).toBeNull()
+  })
+  test('skrijArhivirane: brojač po razlogu (oznaka, projekt, povezani); OFF ništa', () => {
+    const on = skrijArhivirane(lanac, true)
+    expect(on).toMatchObject({ skriveno: 7, oznaka: 1, projekt: 0, povezani: 6 })
+    expect(on.zadaci.map(t => t.id)).toEqual(['G', 'H', 'I', 'K'])
+    // izvan prikazanog popisa: povezani dolaze s poslužitelja (ploča drži samo dio zatvorenih)
+    expect(skrijArhivirane([z('C', 'pending'), z('I', 'blocked')], true, null, ['C'])).toMatchObject({ skriveno: 1, povezani: 1 })
+    expect(skrijArhivirane(lanac, false).zadaci).toBe(lanac)
+  })
+})
+
 describe('skripta za preglednik', () => {
   test('izvor ISTIH funkcija, radi u izoliranom opsegu', () => {
     const f = new Function(`${skriptaArhive()}; return { jeArhiviran, skrijArhivirane, saOznakomArhive };`)() as any
@@ -83,6 +136,8 @@ describe('skripta za preglednik', () => {
     expect(f.jeArhiviran(t('A', 'blocked', 'x'))).toBe(false)
     expect(f.skrijArhivirane([t('A', 'blocked', '[ARHIVA] x'), t('B', 'blocked', 'y')], true).skriveno).toBe(1)
     expect(f.skrijArhivirane([{ ...t('C', 'blocked', 'c'), projectId: 'P' }], true, ['P'])).toMatchObject({ skriveno: 1, projekt: 1 })
+    // TASK-6062: pravilo (c) radi i u pregledniku
+    expect(f.skrijArhivirane([z('A', 'blocked', { tags: ['arhiva'], blocks: ['B'] }), z('B', 'pending')], true)).toMatchObject({ skriveno: 2, povezani: 1 })
   })
   test('ugradiArhivu zamjenjuje oznaku', () => {
     const h = ugradiArhivu(`<script>${OZNAKA_SKRIPTE_ARHIVE}</script>`)
@@ -97,14 +152,14 @@ describe('postavka', () => {
   })
   test('upis → settings + settings_history (staro→novo, tko, izvor); isti upis ne dodaje audit', () => {
     const d = new Database(':memory:')
-    expect(postaviSakrijArhivu(d, false, 'goran', 'config')).toMatchObject({ oldValue: null, newValue: false, changed: true })
-    expect(citajSakrijArhivu(d)).toMatchObject({ sakrij: false, updatedBy: 'goran' })
-    expect(postaviSakrijArhivu(d, false, 'goran', 'config').changed).toBe(false)
+    expect(postaviSakrijArhivu(d, false, 'vlasnik', 'config')).toMatchObject({ oldValue: null, newValue: false, changed: true })
+    expect(citajSakrijArhivu(d)).toMatchObject({ sakrij: false, updatedBy: 'vlasnik' })
+    expect(postaviSakrijArhivu(d, false, 'vlasnik', 'config').changed).toBe(false)
     postaviSakrijArhivu(d, true, 'jelena', 'api')
     const h = povijestSakrijArhivu(d, 10)
     expect(h.length).toBe(2)
     expect(h[0]).toMatchObject({ key: SAKRIJ_ARHIVU_KLJUC, old_value: 'false', new_value: 'true', changed_by: 'jelena', source: 'api' })
-    expect(h[1]).toMatchObject({ old_value: null, new_value: 'false', changed_by: 'goran', source: 'config' })
+    expect(h[1]).toMatchObject({ old_value: null, new_value: 'false', changed_by: 'vlasnik', source: 'config' })
   })
   test('parsiranje ulaza: samo boolean (ili "true"/"false")', () => {
     expect(parsirajSakrij(true)).toEqual({ ok: true, value: true })

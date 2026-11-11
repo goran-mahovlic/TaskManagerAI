@@ -1176,9 +1176,9 @@
   "vr_izvor_pripisa": "attribution",
   "cfg_kartica_arhiva": "Archived tasks",
   "cfg_arhiva_napomena": "Archived right now: {n}. Display only — status, API, daemon and the weekly blocked review are unchanged.",
-  "cfg_arhiva_sakrij": "Hide archived tasks (arhiva tag or archived project) from the task views",
-  "arhiva_skriveno_razlozi": "{n} hidden (arhiva tag: {oznaka}, archived project: {projekt})",
-  "cfg_arhiva_razlozi": "arhiva tag: {oznaka}, archived project: {projekt} ({projekti})",
+  "cfg_arhiva_sakrij": "Hide archived tasks (arhiva tag or archived project) and open tasks linked to them from all views (board, decisions, counters)",
+  "arhiva_skriveno_razlozi": "{n} hidden (tag: {oznaka}, archived project: {projekt}, linked: {povezani})",
+  "cfg_arhiva_razlozi": "arhiva tag: {oznaka}, archived project: {projekt} ({projekti}), linked: {povezani}",
   "cfg_arhiva_greska": "Error",
   "cfg_arhiva_greska_spremanje": "Error while saving"
 }

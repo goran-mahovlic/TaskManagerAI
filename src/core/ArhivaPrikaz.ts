@@ -46,25 +46,95 @@ export function jeArhiviran(t: ZadatakArhive | null | undefined, arhiviraniProje
   return razlogArhive(t, arhiviraniProjekti) !== null
 }
 
-export function skrijArhivirane<T extends ZadatakArhive>(
-  zadaci: T[], sakrij: boolean, arhiviraniProjekti?: string[] | null,
-): { zadaci: T[]; skriveno: number; oznaka: number; projekt: number } {
-  if (!sakrij) return { zadaci: zadaci, skriveno: 0, oznaka: 0, projekt: 0 }
+type ZadatakVeze = ZadatakArhive & { id?: unknown; status?: unknown; blockedBy?: unknown; blocks?: unknown }
+
+/**
+ * TASK-6062 pravilo (c) POVEZANI: ID-jevi OTVORENIH (nije completed/cancelled) nearhiviranih
+ * zadataka povezanih s arhiviranim — tranzitivno. Veze: `blockedBy`, `blocks`, oznaka
+ * `parent:<ID>` (oba smjera) i zajednička oznaka `lanac:<x>` (voditelj lanca i članovi).
+ * Izvor je svaki arhivirani zadatak (bilo koji status); zatvoren nearhivirani zadatak se ne
+ * skriva i lanac kroz njega ne ide dalje (njegov nastavak je novi posao).
+ */
+export function povezaniSArhivom(svi: ZadatakVeze[], arhiviraniProjekti?: string[] | null): string[] {
+  var popisOd = function (v: unknown): string[] {
+    var a: unknown[] = Array.isArray(v) ? v : (typeof v === 'string' && v ? v.split(',') : [])
+    var r: string[] = []
+    for (var i = 0; i < a.length; i++) { var x = String(a[i]).trim(); if (x) r.push(x) }
+    return r
+  }
+  var po: Record<string, ZadatakVeze> = {}
+  var susjedi: Record<string, string[]> = {}
+  var lanci: Record<string, string[]> = {}
+  var spoji = function (a: string, b: string) {
+    if (a === b || !po[a] || !po[b]) return
+    susjedi[a].push(b); susjedi[b].push(a)
+  }
+  for (var i = 0; i < svi.length; i++) {
+    if (!svi[i] || svi[i].id == null) continue
+    var id = String(svi[i].id)
+    po[id] = svi[i]; susjedi[id] = []
+  }
+  for (var k in po) {
+    var t = po[k]
+    var veze = popisOd(t.blockedBy).concat(popisOd(t.blocks))
+    var oznake = popisOd(t.tags)
+    for (var j = 0; j < oznake.length; j++) {
+      var o = oznake[j]
+      if (o.indexOf('parent:') === 0) veze.push(o.slice(7).trim())
+      else if (o.indexOf('lanac:') === 0) (lanci[o] = lanci[o] || []).push(k)
+    }
+    for (var j = 0; j < veze.length; j++) spoji(k, veze[j])
+  }
+  for (var l in lanci) for (var j = 1; j < lanci[l].length; j++) spoji(lanci[l][0], lanci[l][j])
+  var vidjen: Record<string, boolean> = {}
+  var red: string[] = []
+  for (var k in po) if (razlogArhive(po[k], arhiviraniProjekti)) { vidjen[k] = true; red.push(k) }
+  var nadjeni: string[] = []
+  while (red.length) {
+    var x = red.pop() as string
+    var ss = susjedi[x]
+    for (var j = 0; j < ss.length; j++) {
+      var y = ss[j]
+      if (vidjen[y]) continue
+      vidjen[y] = true
+      var st = String(po[y].status || '')
+      if (st === 'completed' || st === 'cancelled') continue
+      nadjeni.push(y); red.push(y)
+    }
+  }
+  return nadjeni
+}
+
+/** Zašto se zadatak skriva: vlastiti razlog (oznaka/projekt) ima prednost pred 'povezani'. */
+export function razlogSkrivanja(t: ZadatakVeze | null | undefined, arhiviraniProjekti?: string[] | null, povezani?: string[] | null): 'oznaka' | 'projekt' | 'povezani' | null {
+  var r = razlogArhive(t, arhiviraniProjekti)
+  if (r) return r
+  if (t && t.id != null && povezani && povezani.indexOf(String(t.id)) >= 0) return 'povezani'
+  return null
+}
+
+/**
+ * `povezani` (pravilo c) se računa nad `zadaci` ako nije zadan; ploča predaje uniju popisa
+ * s poslužitelja (on vidi SVE zadatke) i lokalnog izračuna.
+ */
+export function skrijArhivirane<T extends ZadatakVeze>(
+  zadaci: T[], sakrij: boolean, arhiviraniProjekti?: string[] | null, povezani?: string[] | null,
+): { zadaci: T[]; skriveno: number; oznaka: number; projekt: number; povezani: number } {
+  if (!sakrij) return { zadaci: zadaci, skriveno: 0, oznaka: 0, projekt: 0, povezani: 0 }
+  var pov = povezani || povezaniSArhivom(zadaci, arhiviraniProjekti)
   var ostali: T[] = []
-  var oznaka = 0
-  var projekt = 0
+  var n = { oznaka: 0, projekt: 0, povezani: 0 }
   for (var i = 0; i < zadaci.length; i++) {
-    var r = razlogArhive(zadaci[i], arhiviraniProjekti)
-    if (r === 'oznaka') oznaka++
-    else if (r === 'projekt') projekt++
+    var r = razlogSkrivanja(zadaci[i], arhiviraniProjekti, pov)
+    if (r) n[r]++
     else ostali.push(zadaci[i])
   }
-  return { zadaci: ostali, skriveno: oznaka + projekt, oznaka: oznaka, projekt: projekt }
+  return { zadaci: ostali, skriveno: n.oznaka + n.projekt + n.povezani, oznaka: n.oznaka, projekt: n.projekt, povezani: n.povezani }
 }
 
 /** Skripta za ploču: iste funkcije kao na poslužitelju. */
 export function skriptaArhive(): string {
-  return [razlogArhive.toString(), jeArhiviran.toString(), skrijArhivirane.toString(), saOznakomArhive.toString()].join('\n')
+  return [razlogArhive.toString(), jeArhiviran.toString(), povezaniSArhivom.toString(), razlogSkrivanja.toString(), skrijArhivirane.toString(), saOznakomArhive.toString()].join('\n')
 }
 
 export function ugradiArhivu(html: string): string {

@@ -111,7 +111,7 @@ import { KonfiguracijskiRegistar } from './core/orchestrator/AgentRegistry'
 import { readPauseState, writePauseState, describePause } from './core/PauseControl'
 import { parseInstructionInput } from './core/TaskInstructions'
 import { parseConcurrencyInput, formatConcurrencyChange, CONCURRENCY_ENV, CONCURRENCY_MIN, CONCURRENCY_MAX, CONCURRENCY_DEFAULT } from './core/ConcurrencySetting'
-import { ugradiArhivu, razlogArhive, arhiviraniProjekti, citajSakrijArhivu, postaviSakrijArhivu, povijestSakrijArhivu, parsirajSakrij, SAKRIJ_ARHIVU_KLJUC, SAKRIJ_ARHIVU_ZADANO, ARHIVA_OZNAKA } from './core/ArhivaPrikaz'
+import { ugradiArhivu, razlogArhive, razlogSkrivanja, povezaniSArhivom, arhiviraniProjekti, citajSakrijArhivu, postaviSakrijArhivu, povijestSakrijArhivu, parsirajSakrij, SAKRIJ_ARHIVU_KLJUC, SAKRIJ_ARHIVU_ZADANO, ARHIVA_OZNAKA } from './core/ArhivaPrikaz'
 import { parseAutonomyInput, formatAutonomyChanges, usageZone, AUTONOMY_DEFAULTS, AUTONOMY_MIN, AUTONOMY_MAX, AUTONOMY_KEYS, AUTONOMY_CACHE_MS } from './core/AutonomyThresholdSetting'
 import { spremiSkupinu, upisiAuditSkupine, type SkupinaZapis } from './core/SkupinaPostavki'
 import { parsirajZahtjev as parsirajRasporedZahtjev, klijentskaLogikaJS as rasporedKlijentskaLogikaJS } from './core/ConfigRaspored'
@@ -3350,6 +3350,9 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     /*__ARHIVA_PRIKAZ__*/
     let sakrijArhivirane = null;   // null = još nije učitano s /api/config/arhiva
     let arhiviraniProjektiPloce = [];   // ID-jevi projekata sa status = archived (isti izvor: /api/config/arhiva)
+    // TASK-6062 (c): povezani s arhiviranim po poslužitelju (vidi SVE zadatke) i skriveni po projektu/statusu za brojače.
+    let povezaniArhivePloce = [];
+    let skriveniArhivePloce = null;
     let ws;
     let currentFilter = 'all';
     let currentProjectFilter = '';
@@ -3566,7 +3569,11 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
           if (data.type === 'arhiva_changed') {
             sakrijArhivirane = data.sakrij !== false;
             if (Array.isArray(data.arhiviraniProjekti)) arhiviraniProjektiPloce = data.arhiviraniProjekti;
+            if (Array.isArray(data.povezani)) povezaniArhivePloce = data.povezani;
+            if (data.skriveniPoProjektu) skriveniArhivePloce = data.skriveniPoProjektu;
             renderTasks();
+            updateStats();
+            ucitajOdluke();
             if (typeof loadArhivaPrikaz === 'function') loadArhivaPrikaz();
           }
           // TASK-5013: nova uputa ili dostava — osvježi oznaku i otvorene detalje.
@@ -3635,14 +3642,28 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
           const d = await r.json();
           sakrijArhivirane = d.sakrij !== false;
           arhiviraniProjektiPloce = Array.isArray(d.arhiviraniProjekti) ? d.arhiviraniProjekti : [];
+          povezaniArhivePloce = Array.isArray(d.povezani) ? d.povezani : [];
+          skriveniArhivePloce = d.skriveniPoProjektu || null;
           return;
         }
       } catch (err) { console.error('Failed to fetch /api/config/arhiva:', err); }
       if (sakrijArhivirane === null) sakrijArhivirane = true;
     }
     function tekstSkrivenihArhiva(arh) {
-      return _Tv('arhiva_skriveno_razlozi', 'skriveno {n} (oznaka arhiva: {oznaka}, arhivirani projekt: {projekt})',
-        { n: arh.skriveno, oznaka: arh.oznaka, projekt: arh.projekt });
+      return _Tv('arhiva_skriveno_razlozi', 'skriveno {n} (oznaka: {oznaka}, arhivirani projekt: {projekt}, povezani: {povezani})',
+        { n: arh.skriveno, oznaka: arh.oznaka, projekt: arh.projekt, povezani: arh.povezani || 0 });
+    }
+    // TASK-6062 (c): unija popisa s poslužitelja i lokalnog izračuna (svježe promjene između punih dohvata).
+    function povezaniZaPrikaz() {
+      const lokalno = povezaniSArhivom(tasks || [], arhiviraniProjektiPloce);
+      return povezaniArhivePloce.length ? povezaniArhivePloce.concat(lokalno) : lokalno;
+    }
+    // Koliko zadataka statusa s brojač ne smije brojati (kvačica ON); counts su po projektu ploče.
+    function skrivenihArhivom(s) {
+      if (sakrijArhivirane === false || !skriveniArhivePloce) return 0;
+      const ukupno = function (po) { return po ? (s ? (po[s] || 0) : Object.keys(po).reduce(function (a, k) { return a + po[k]; }, 0)) : 0; };
+      if (currentProjectFilter) return ukupno(skriveniArhivePloce[currentProjectFilter]);
+      return Object.keys(skriveniArhivePloce).reduce(function (a, p) { return a + ukupno(skriveniArhivePloce[p]); }, 0);
     }
 
     async function fetchTasks(opcije) {
@@ -3854,7 +3875,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
       // Broje se samo oni koji bi inače bili u nekom stupcu (otkazani ionako nemaju stupac).
       const naPloci = (currentFilter === 'all' ? tasks : tasks.filter(t => t.assignee === currentFilter))
         .filter(function (t) { return t.status === 'in_progress' || t.status === 'pending' || t.status === 'blocked' || t.status === 'completed'; });
-      const arh = skrijArhivirane(naPloci, sakrijArhivirane !== false, arhiviraniProjektiPloce);
+      const arh = skrijArhivirane(naPloci, sakrijArhivirane !== false, arhiviraniProjektiPloce, povezaniZaPrikaz());
       const filtered = arh.zadaci;
       const arhEl = document.getElementById('arhiva-skriveno');
       if (arhEl) {
@@ -4056,10 +4077,12 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
       // nedostajala razlika (npr. 129 total, a 0+0+18+97=115). Sada se cancelled prikazuje.
       // TASK-5184: ploča drži samo otvorene + zadnjih N zatvorenih, pa brojači dolaze sa
       // servera (counts/ukupno nad SVIM zadacima); lokalno brojanje samo kao pričuva.
+      // TASK-6062: uz kvačicu ON brojači ne broje arhivirane ni povezane (isti skup kao ploča).
       const brojac = function (s) {
-        return tasksCounts ? (tasksCounts[s] || 0) : tasks.filter(t => t.status === s).length;
+        if (tasksCounts) return Math.max(0, (tasksCounts[s] || 0) - skrivenihArhivom(s));
+        return skrijArhivirane(tasks.filter(t => t.status === s), sakrijArhivirane !== false, arhiviraniProjektiPloce, povezaniZaPrikaz()).zadaci.length;
       };
-      const ukupnoZad = (typeof tasksUkupno === 'number') ? tasksUkupno : tasks.length;
+      const ukupnoZad = (typeof tasksUkupno === 'number') ? Math.max(0, tasksUkupno - skrivenihArhivom(null)) : tasks.length;
       document.getElementById('total-count').textContent = ukupnoZad;
       const cc = document.getElementById('cancelled-count');
       if (cc) cc.textContent = brojac('cancelled');
@@ -4690,6 +4713,8 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         if (d.modelOdlucuje) dijelovi.push(_Tv('odl_sk_model_n', '{broj} odlučuje model', { broj: sk.model }));
         if (sk.strojni) dijelovi.push(_Tv('odl_sk_strojni_n', '{broj} čeka strojni okidač', { broj: sk.strojni }));
         if (sk.covjek || !d.modelOdlucuje) dijelovi.push(_Tv('odl_sk_covjek_n', '{broj} čeka tebe', { broj: sk.covjek }));
+        // TASK-6062: kvačica „sakrij arhivirane” — koliko je odluka skriveno i zašto.
+        if (d.arhiva && d.arhiva.skriveno) dijelovi.push(tekstSkrivenihArhiva(d.arhiva));
         document.getElementById('odluke-naslov').textContent =
           _T('odl_naslov_skupine', 'Čeka odluku') + ': ' + dijelovi.join(' · ');
         // Po jedan redak za svaku nepraznu skupinu: KOJI zadatci, ŠTO ih drži i DO KADA.
@@ -7430,7 +7455,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     function renderProjectTasks(sviZadaci) {
       const container = document.getElementById('project-detail-tasks');
       // TASK-6060: arhivirani (oznaka arhiva) skriveni kao i na ploči, uz brojač.
-      const arh = skrijArhivirane(sviZadaci || [], sakrijArhivirane !== false, arhiviraniProjektiPloce);
+      const arh = skrijArhivirane(sviZadaci || [], sakrijArhivirane !== false, arhiviraniProjektiPloce, povezaniZaPrikaz().concat(povezaniSArhivom(sviZadaci || [], arhiviraniProjektiPloce)));
       const tasks = arh.zadaci;
       const skrivenoHTML = arh.skriveno ? '<div class="arhiva-skriveno">' + escapeHtml(tekstSkrivenihArhiva(arh)) + '</div>' : '';
       if (!tasks || tasks.length === 0) {
@@ -10148,8 +10173,8 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
           return '<li>' + _esc(r.changed_at ? _kad(r.changed_at) : '') + ' — ' + _esc(String(r.old_value == null ? '—' : r.old_value)) + ' → ' + _esc(String(r.new_value)) + ' (' + _esc(r.changed_by) + ')</li>';
         }).join('');
         var po = Object.keys(d.poStatusu || {}).map(function (k) { return _esc(k) + ' ' + _esc(String(d.poStatusu[k])); }).join(', ');
-        var raz = _Tv('cfg_arhiva_razlozi', 'oznaka arhiva: {oznaka}, arhivirani projekt: {projekt} ({projekti})',
-          { oznaka: (d.poRazlogu || {}).oznaka || 0, projekt: (d.poRazlogu || {}).projekt || 0, projekti: (d.arhiviraniProjekti || []).length });
+        var raz = _Tv('cfg_arhiva_razlozi', 'oznaka arhiva: {oznaka}, arhivirani projekt: {projekt} ({projekti}), povezani: {povezani}',
+          { oznaka: (d.poRazlogu || {}).oznaka || 0, projekt: (d.poRazlogu || {}).projekt || 0, projekti: (d.arhiviraniProjekti || []).length, povezani: (d.poRazlogu || {}).povezani || 0 });
         el.innerHTML = '<div class="usp-red"><label><input type="checkbox" id="arhiva-sakrij" data-sk-izuzmi="1"' + (d.sakrij ? ' checked' : '') +
             ' onchange="spremiArhivaPrikaz(this)"> ' + _T('cfg_arhiva_sakrij', 'Sakrij arhivirane zadatke (oznaka arhiva ili arhivirani projekt) iz pregleda zadataka') + '</label></div>' +
           '<div class="cfg-napomena">' + _esc(_Tv('cfg_arhiva_napomena', 'Arhiviranih sada: {n}. Samo prikaz — status, API, daemon i tjedni pregled blokiranih ostaju isti.', { n: d.arhiviranih })) +
@@ -10168,7 +10193,11 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         if (!res.ok || d.error) throw new Error(d.error || 'save failed');
         sakrijArhivirane = d.sakrij !== false;
         if (Array.isArray(d.arhiviraniProjekti)) arhiviraniProjektiPloce = d.arhiviraniProjekti;
+        if (Array.isArray(d.povezani)) povezaniArhivePloce = d.povezani;
+        if (d.skriveniPoProjektu) skriveniArhivePloce = d.skriveniPoProjektu;
         renderTasks();
+        updateStats();
+        ucitajOdluke();
         await loadArhivaPrikaz();
       } catch(e) {
         alert(_T('cfg_arhiva_greska_spremanje', 'Greška pri spremanju') + ': ' + e.message);
@@ -15599,9 +15628,23 @@ function handleGetOdluke(): Response {
   const modelOdlucuje = cfgOdl.ukljucen
   // TASK-5173: ista sklopka koju čita odlucitelj.py (`pusta_strojni_okidac`, zadano false).
   const opcijeRazvrstaja = { modelOdlucuje, pustaStrojni: cfgOdl.pusta_strojni_okidac === true }
+  // TASK-6062: kvačica „sakrij arhivirane” vrijedi i ovdje (ista funkcija kao ploča): arhivirani
+  // i s njima povezani (pravilo c) ne idu u popis ni u brojače; odlučitelj ih ne uzima NIKAD.
+  const sakrijArh = revDb(db => citajSakrijArhivu(db)).sakrij
+  const projektiArh = revDb(db => arhiviraniProjekti(db))
+  const povezaniArh = povezaniSArhivom(svi, projektiArh)
+  const arhiva = { sakrij: sakrijArh, skriveno: 0, oznaka: 0, projekt: 0, povezani: 0 }
+  const razlogPo = new Map<string, string | null>()
   const cekaju = svi
     .filter(t => ['pending', 'blocked'].includes(String(t.status)))
     .filter(t => (t.tags || []).some((g: string) => OZNAKE_ODLUKE.includes(String(g).toLowerCase())))
+    .filter(t => {
+      const r = razlogSkrivanja(t, projektiArh, povezaniArh)
+      razlogPo.set(String(t.id), r)
+      if (!r || !sakrijArh) return true
+      arhiva[r]++; arhiva.skriveno++
+      return false
+    })
     .map(t => {
       // Pitanje se traži u opisu, pa u bilješkama (agent ga zna dopisati naknadno, kad tek
       // usred rada naiđe na razdvojnicu).
@@ -15643,8 +15686,9 @@ function handleGetOdluke(): Response {
       const ulaz = { ...z, tags: (po.get(String(z.id))?.tags || []),
         blockedReason: String(po.get(String(z.id))?.blockedReason || '') }
       const r = razvrstajOdluku(ulaz, opcijeRazvrstaja)
-      return { ...z, skupina: r.skupina, cekaSto: r.sto, doKada: r.doKada,
-        zaOdlucitelja: zaOdlucitelja(ulaz, opcijeRazvrstaja) }
+      const skrivanje = razlogPo.get(String(z.id)) ?? null
+      return { ...z, skupina: r.skupina, cekaSto: r.sto, doKada: r.doKada, skrivanje,
+        zaOdlucitelja: !skrivanje && zaOdlucitelja(ulaz, opcijeRazvrstaja) }
     })
     // Prvo ono što odluka doista pušta u rad, pa unutar toga ono što otključava najviše
     // posla — to je „onaj jedan koji drži cijeli niz".
@@ -15655,7 +15699,7 @@ function handleGetOdluke(): Response {
   const spremni = cekaju.filter(t => t.cekaNa.length === 0).length
   return new Response(JSON.stringify({
     ukupno: cekaju.length, spremni, blokirani: cekaju.length - spremni, zadatci: cekaju,
-    modelOdlucuje,
+    modelOdlucuje, arhiva,
     // TASK-5173: tri skupine trake + koliko ih odlučitelj doista uzima u sljedeći prolaz.
     skupine: zbrojiSkupine(cekaju),
     zaOdlucitelja: cekaju.filter(z => z.zaOdlucitelja).length,
@@ -15991,17 +16035,28 @@ function handleRevizijaConfigGet(): Response {
 function arhivaPayload() {
   const cur = revDb(db => citajSakrijArhivu(db))
   const projekti = revDb(db => arhiviraniProjekti(db))
+  const svi = taskManager.getTasks({} as any) as any[]
+  // TASK-6062 (c): povezani se računaju nad SVIM zadacima — ploča drži samo dio zatvorenih.
+  const povezani = povezaniSArhivom(svi, projekti)
   const poStatusu: Record<string, number> = {}
-  const poRazlogu = { oznaka: 0, projekt: 0 }
-  for (const t of taskManager.getTasks({} as any) as any[]) {
-    const r = razlogArhive(t, projekti)
+  const poRazlogu = { oznaka: 0, projekt: 0, povezani: 0 }
+  // Skriveni po projektu i statusu — ploča njima umanjuje brojače (counts dolaze sa servera).
+  const skriveniPoProjektu: Record<string, Record<string, number>> = {}
+  const skriveniPoStatusu: Record<string, number> = {}
+  for (const t of svi) {
+    const r = razlogSkrivanja(t, projekti, povezani)
     if (!r) continue
     poRazlogu[r]++
-    poStatusu[t.status] = (poStatusu[t.status] || 0) + 1
+    if (r !== 'povezani') poStatusu[t.status] = (poStatusu[t.status] || 0) + 1
+    skriveniPoStatusu[t.status] = (skriveniPoStatusu[t.status] || 0) + 1
+    const pid = String(t.projectId ?? t.project_id ?? '')
+    const pp = skriveniPoProjektu[pid] || (skriveniPoProjektu[pid] = {})
+    pp[t.status] = (pp[t.status] || 0) + 1
   }
   return {
     kljuc: SAKRIJ_ARHIVU_KLJUC, zadano: SAKRIJ_ARHIVU_ZADANO, oznaka: ARHIVA_OZNAKA, ...cur,
     arhiviranih: poRazlogu.oznaka + poRazlogu.projekt, poRazlogu, poStatusu, arhiviraniProjekti: projekti,
+    povezani, skriveniPoStatusu, skriveniPoProjektu,
     povijest: revDb(db => povijestSakrijArhivu(db, 10)),
   }
 }
@@ -16026,7 +16081,8 @@ async function handleArhivaPut(req: Request): Promise<Response> {
   const ch = revDb(db => postaviSakrijArhivu(db, p.value, by, source), false)
   console.log(`[API] Sakrij arhivirane: ${ch.oldValue ?? '—'}→${ch.newValue}${ch.changed ? '' : ' (bez promjene)'} (${by}, ${source})`)
   const payload = arhivaPayload()
-  const message = JSON.stringify({ type: 'arhiva_changed', sakrij: ch.newValue, arhiviraniProjekti: payload.arhiviraniProjekti, by })
+  const message = JSON.stringify({ type: 'arhiva_changed', sakrij: ch.newValue, arhiviraniProjekti: payload.arhiviraniProjekti,
+    povezani: payload.povezani, skriveniPoProjektu: payload.skriveniPoProjektu, by })
   wsClients.forEach(client => { try { client.send(message) } catch { wsClients.delete(client) } })
   return json({ ...payload, change: ch })
 }
