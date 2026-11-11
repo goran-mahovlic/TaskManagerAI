@@ -62,9 +62,10 @@ export function povezaniSArhivom(svi: ZadatakVeze[], arhiviraniProjekti?: string
     for (var i = 0; i < a.length; i++) { var x = String(a[i]).trim(); if (x) r.push(x) }
     return r
   }
-  var po: Record<string, ZadatakVeze> = {}
-  var susjedi: Record<string, string[]> = {}
-  var lanci: Record<string, string[]> = {}
+  // Object.create(null): ID ili oznaka poput `parent:constructor` / `__proto__` ne smije pogoditi prototip.
+  var po: Record<string, ZadatakVeze> = Object.create(null)
+  var susjedi: Record<string, string[]> = Object.create(null)
+  var lanci: Record<string, string[]> = Object.create(null)
   var spoji = function (a: string, b: string) {
     if (a === b || !po[a] || !po[b]) return
     susjedi[a].push(b); susjedi[b].push(a)
@@ -86,7 +87,7 @@ export function povezaniSArhivom(svi: ZadatakVeze[], arhiviraniProjekti?: string
     for (var j = 0; j < veze.length; j++) spoji(k, veze[j])
   }
   for (var l in lanci) for (var j = 1; j < lanci[l].length; j++) spoji(lanci[l][0], lanci[l][j])
-  var vidjen: Record<string, boolean> = {}
+  var vidjen: Record<string, boolean> = Object.create(null)
   var red: string[] = []
   for (var k in po) if (razlogArhive(po[k], arhiviraniProjekti)) { vidjen[k] = true; red.push(k) }
   var nadjeni: string[] = []

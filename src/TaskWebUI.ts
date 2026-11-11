@@ -16038,11 +16038,11 @@ function arhivaPayload() {
   const svi = taskManager.getTasks({} as any) as any[]
   // TASK-6062 (c): povezani se računaju nad SVIM zadacima — ploča drži samo dio zatvorenih.
   const povezani = povezaniSArhivom(svi, projekti)
-  const poStatusu: Record<string, number> = {}
+  const poStatusu: Record<string, number> = Object.create(null)
   const poRazlogu = { oznaka: 0, projekt: 0, povezani: 0 }
   // Skriveni po projektu i statusu — ploča njima umanjuje brojače (counts dolaze sa servera).
-  const skriveniPoProjektu: Record<string, Record<string, number>> = {}
-  const skriveniPoStatusu: Record<string, number> = {}
+  const skriveniPoProjektu: Record<string, Record<string, number>> = Object.create(null)
+  const skriveniPoStatusu: Record<string, number> = Object.create(null)
   for (const t of svi) {
     const r = razlogSkrivanja(t, projekti, povezani)
     if (!r) continue
@@ -16050,7 +16050,7 @@ function arhivaPayload() {
     if (r !== 'povezani') poStatusu[t.status] = (poStatusu[t.status] || 0) + 1
     skriveniPoStatusu[t.status] = (skriveniPoStatusu[t.status] || 0) + 1
     const pid = String(t.projectId ?? t.project_id ?? '')
-    const pp = skriveniPoProjektu[pid] || (skriveniPoProjektu[pid] = {})
+    const pp = skriveniPoProjektu[pid] || (skriveniPoProjektu[pid] = Object.create(null))
     pp[t.status] = (pp[t.status] || 0) + 1
   }
   return {

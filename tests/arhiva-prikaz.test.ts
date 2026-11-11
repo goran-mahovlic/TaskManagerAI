@@ -111,6 +111,11 @@ describe('povezani s arhiviranim (pravilo c)', () => {
     expect(povezaniSArhivom([z('A', 'pending', { blockedBy: ['NEMA'], tags: ['parent:NEMA'] })])).toEqual([])
     expect(povezaniSArhivom([])).toEqual([])
   })
+  test('ID/oznake s imenima prototipa ne ruše izračun', () => {
+    const zz = [z('A', 'blocked', { tags: ['arhiva', 'parent:constructor', 'lanac:__proto__'], blocks: ['toString'] }),
+      z('constructor', 'pending'), z('__proto__', 'pending', { tags: ['lanac:__proto__'] }), z('B', 'pending', { blockedBy: ['hasOwnProperty'] })]
+    expect(povezaniSArhivom(zz).sort()).toEqual(['__proto__', 'constructor'])
+  })
   test('razlogSkrivanja: vlastiti razlog ima prednost pred povezanim', () => {
     const pov = povezaniSArhivom(lanac)
     expect(razlogSkrivanja(lanac[0], null, pov)).toBe('oznaka')
