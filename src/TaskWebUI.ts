@@ -10156,7 +10156,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
             ' ' + _esc(raz) + (po ? ' — ' + po : '') + '</div>' +
           (h ? '<ul class="cfg-povijest">' + h + '</ul>' : '');
       } catch(e) {
-        el.innerHTML = '<div class="empty">Greška: ' + _esc(e.message) + '</div>';
+        el.innerHTML = '<div class="empty">' + _esc(_T('cfg_arhiva_greska', 'Greška')) + ': ' + _esc(e.message) + '</div>';
       }
     }
     async function spremiArhivaPrikaz(cb) {
@@ -10171,7 +10171,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         renderTasks();
         await loadArhivaPrikaz();
       } catch(e) {
-        alert('Greška pri spremanju: ' + e.message);
+        alert(_T('cfg_arhiva_greska_spremanje', 'Greška pri spremanju') + ': ' + e.message);
         cb.checked = !cb.checked;
         cb.disabled = false;
       }

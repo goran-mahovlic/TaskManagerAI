@@ -1178,5 +1178,7 @@
   "cfg_arhiva_napomena": "Arhiviranih sada: {n}. Samo prikaz — status, API, daemon i tjedni pregled blokiranih ostaju isti.",
   "cfg_arhiva_sakrij": "Sakrij arhivirane zadatke (oznaka arhiva ili arhivirani projekt) iz pregleda zadataka",
   "arhiva_skriveno_razlozi": "skriveno {n} (oznaka arhiva: {oznaka}, arhivirani projekt: {projekt})",
-  "cfg_arhiva_razlozi": "oznaka arhiva: {oznaka}, arhivirani projekt: {projekt} ({projekti})"
+  "cfg_arhiva_razlozi": "oznaka arhiva: {oznaka}, arhivirani projekt: {projekt} ({projekti})",
+  "cfg_arhiva_greska": "Greška",
+  "cfg_arhiva_greska_spremanje": "Greška pri spremanju"
 }
