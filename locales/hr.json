@@ -1173,5 +1173,9 @@
   "tajne_otvori_bota": "otvori @{bot} i stisni Start, pa ponovo Spremi",
   "vr_n_poruka": "{broj} poruka",
   "prj_poruka_ukupno": "korisničkih poruka ukupno",
-  "vr_izvor_pripisa": "pripis"
+  "vr_izvor_pripisa": "pripis",
+  "cfg_kartica_arhiva": "Arhivirani zadaci",
+  "cfg_arhiva_napomena": "Arhiviranih sada: {n}. Samo prikaz — status, API, daemon i tjedni pregled blokiranih ostaju isti.",
+  "arhiva_skriveno": "skriveno {n} arhiviranih",
+  "cfg_arhiva_sakrij": "Sakrij arhivirane zadatke (oznaka arhiva) iz pregleda zadataka"
 }

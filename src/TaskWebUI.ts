@@ -111,6 +111,7 @@ import { KonfiguracijskiRegistar } from './core/orchestrator/AgentRegistry'
 import { readPauseState, writePauseState, describePause } from './core/PauseControl'
 import { parseInstructionInput } from './core/TaskInstructions'
 import { parseConcurrencyInput, formatConcurrencyChange, CONCURRENCY_ENV, CONCURRENCY_MIN, CONCURRENCY_MAX, CONCURRENCY_DEFAULT } from './core/ConcurrencySetting'
+import { ugradiArhivu, jeArhiviran, citajSakrijArhivu, postaviSakrijArhivu, povijestSakrijArhivu, parsirajSakrij, SAKRIJ_ARHIVU_KLJUC, SAKRIJ_ARHIVU_ZADANO, ARHIVA_OZNAKA } from './core/ArhivaPrikaz'
 import { parseAutonomyInput, formatAutonomyChanges, usageZone, AUTONOMY_DEFAULTS, AUTONOMY_MIN, AUTONOMY_MAX, AUTONOMY_KEYS, AUTONOMY_CACHE_MS } from './core/AutonomyThresholdSetting'
 import { spremiSkupinu, upisiAuditSkupine, type SkupinaZapis } from './core/SkupinaPostavki'
 import { parsirajZahtjev as parsirajRasporedZahtjev, klijentskaLogikaJS as rasporedKlijentskaLogikaJS } from './core/ConfigRaspored'
@@ -1787,6 +1788,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     .uputa-item.ceka { border-left-color: var(--accent-yellow, #eab308); }
     .uputa-item .uputa-meta { font-size: 0.75rem; opacity: .75; }
     .live-spawns-badge { font-size: 0.75rem; font-weight: 600; opacity: .85; margin-left: 6px; }
+    .arhiva-skriveno { font-size: 0.75rem; font-weight: 500; opacity: .75; margin-left: 6px; }
     .live-spawns-badge.puno { color: var(--accent-yellow, #eab308); }
     .ceka-mjesto-badge, .bez-procesa-badge {
       font-size: 0.68rem; border-radius: 3px; padding: 1px 5px; margin-left: 6px; font-weight: 600;
@@ -2510,6 +2512,9 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         <button class="agent-btn active" data-agent="all" data-i18n="all_agents">All Agents</button>
       </div>
 
+      <!-- TASK-6060: koliko je arhiviranih (oznaka arhiva) skriveno kvačicom u Configu. -->
+      <div id="arhiva-skriveno" class="arhiva-skriveno" style="display:none" title="Config → Arhivirani zadaci"></div>
+
       <div class="grid">
         <div class="column in-progress">
           <h2><span data-i18n="in_progress">In Progress</span> <span id="live-spawns-badge" class="live-spawns-badge" data-i18n-title="zivi_spawnovi_naslov" title="Live spawns / concurrency cap"></span></h2>
@@ -2788,6 +2793,11 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
           <div class="info-card-title"><span class="icon">&#8635;</span> <span data-i18n="cfg_kartica_revizija">Revizija blokiranih</span></div>
           <div id="info-revizija-content"><div class="empty" data-i18n="loading">Loading...</div></div>
         </div>
+        <!-- TASK-6060: sakrij arhivirane (oznaka arhiva) iz pregleda zadataka — samo prikaz, audit u settings_history. -->
+        <div class="info-card" id="info-arhiva-card">
+          <div class="info-card-title"><span class="icon">&#128451;</span> <span data-i18n="cfg_kartica_arhiva">Arhivirani zadaci</span></div>
+          <div id="info-arhiva-content"><div class="empty" data-i18n="loading">Loading...</div></div>
+        </div>
         <!-- TASK-5025 (dopuna 19:03): klizači pragova; API GET/PUT /api/config/autonomy dolazi iz TASK-5028. -->
         <div class="info-card info-card-istaknuta" id="info-autonomija-card">
           <div class="info-card-title"><span class="icon">&#9878;</span> <span data-i18n="cfg_kartica_autonomija">Vrata autonomije</span></div>
@@ -2996,7 +3006,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
           <div id="detail-revizija" class="rev-povijest"></div>
           <div style="display:flex; gap:0.5rem; margin-top:0.5rem;">
             <button class="btn btn-secondary" id="rev-pusti-btn" title="Vrati u red (pending) — ne troši brojač ponovnih puštanja">Pusti sada</button>
-            <button class="btn btn-secondary" id="rev-arhiva-btn" title="Dodaj [ARHIVA] u naslov; status ostaje blocked">[ARHIVA]</button>
+            <button class="btn btn-secondary" id="rev-arhiva-btn" title="Dodaj oznaku arhiva i [ARHIVA] u naslov; status ostaje blocked">[ARHIVA]</button>
           </div>
         </div>
 
@@ -3336,6 +3346,9 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     // inače zona procesa) — ne u preglednikovu. Oznaku ispod poslužitelj zamjenjuje
     // skriptom iz PrikazVremena.ts (_kad/_sat/_dan), istom funkcijom koju koristi i sam.
     /*__PRIKAZ_VREMENA__*/
+    // TASK-6060: jeArhiviran/skrijArhivirane/saOznakomArhive — izvor iz core/ArhivaPrikaz.ts.
+    /*__ARHIVA_PRIKAZ__*/
+    let sakrijArhivirane = null;   // null = još nije učitano s /api/config/arhiva
     let ws;
     let currentFilter = 'all';
     let currentProjectFilter = '';
@@ -3548,6 +3561,12 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
           if (data.type === 'pause_changed') {
             renderGlobalPause(data.pause);
           }
+          // TASK-6060: kvačica arhiviranih promijenjena (Config ili curl) — odmah na svim ekranima.
+          if (data.type === 'arhiva_changed') {
+            sakrijArhivirane = data.sakrij !== false;
+            renderTasks();
+            if (typeof loadArhivaPrikaz === 'function') loadArhivaPrikaz();
+          }
           // TASK-5013: nova uputa ili dostava — osvježi oznaku i otvorene detalje.
           if (data.type === 'task_instructions') {
             zakaziOsvjezavanjePloce();
@@ -3603,6 +3622,16 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     function zakaziOsvjezavanjePloce() {
       if (plocaOsvjeziTimer) return;
       plocaOsvjeziTimer = setTimeout(function () { plocaOsvjeziTimer = null; fetchTasks(); }, 1500);
+    }
+
+    // TASK-6060: kvačica „sakrij arhivirane” (Config). Kvar čitanja = zadano (sakrij),
+    // ploča se i dalje crta; brojač „skriveno N” pokazuje da postoje.
+    async function ucitajSakrijArhivu() {
+      try {
+        const r = await fetch('/api/config/arhiva', { signal: rokSignal(10000) });
+        if (r.ok) { const d = await r.json(); sakrijArhivirane = d.sakrij !== false; return; }
+      } catch (err) { console.error('Failed to fetch /api/config/arhiva:', err); }
+      if (sakrijArhivirane === null) sakrijArhivirane = true;
     }
 
     async function fetchTasks(opcije) {
@@ -3662,6 +3691,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
           await fetchUnverified();
         }
         await fetchUputeStanje();
+        if (sakrijArhivirane === null) await ucitajSakrijArhivu();
         renderTasks();
         updateStats();
         updateAgentFilter();
@@ -3809,7 +3839,17 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     }
 
     function renderTasks() {
-      const filtered = currentFilter === 'all' ? tasks : tasks.filter(t => t.assignee === currentFilter);
+      // TASK-6060: arhivirani (oznaka arhiva) se po kvačici u Configu samo NE CRTAJU — brojači i API ostaju isti.
+      // Broje se samo oni koji bi inače bili u nekom stupcu (otkazani ionako nemaju stupac).
+      const naPloci = (currentFilter === 'all' ? tasks : tasks.filter(t => t.assignee === currentFilter))
+        .filter(function (t) { return t.status === 'in_progress' || t.status === 'pending' || t.status === 'blocked' || t.status === 'completed'; });
+      const arh = skrijArhivirane(naPloci, sakrijArhivirane !== false);
+      const filtered = arh.zadaci;
+      const arhEl = document.getElementById('arhiva-skriveno');
+      if (arhEl) {
+        arhEl.textContent = arh.skriveno ? _Tv('arhiva_skriveno', 'skriveno {n} arhiviranih', { n: arh.skriveno }) : '';
+        arhEl.style.display = arh.skriveno ? '' : 'none';
+      }
       const poId = new Map(tasks.map(function (t) { return [t.id, t]; }));
 
       const containers = {
@@ -4599,9 +4639,13 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     async function revArhiva() {
       if (!selectedTaskId || !selectedTaskData) return;
       var naslov = String(selectedTaskData.title || '');
-      if (naslov.trim().indexOf('[ARHIVA]') === 0) return;
+      // TASK-6060: arhiva = oznaka arhiva (izvor istine) + prefiks naslova kao i dosad.
+      var oznake = saOznakomArhive(selectedTaskData.tags);
+      var tijelo = { tags: oznake };
+      if (naslov.trim().indexOf('[ARHIVA]') !== 0) tijelo.title = '[ARHIVA] ' + naslov;
+      if (!tijelo.title && oznake.length === (selectedTaskData.tags || []).length) return;
       var r = await fetch('/api/tasks/' + encodeURIComponent(selectedTaskId), { method: 'PUT',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: '[ARHIVA] ' + naslov }) });
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tijelo) });
       if (!r.ok) { alert('Nije arhivirano: HTTP ' + r.status); return; }
       fetchTasks(); ucitajBlokirane();
     }
@@ -7372,14 +7416,18 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
       });
     }
 
-    function renderProjectTasks(tasks) {
+    function renderProjectTasks(sviZadaci) {
       const container = document.getElementById('project-detail-tasks');
+      // TASK-6060: arhivirani (oznaka arhiva) skriveni kao i na ploči, uz brojač.
+      const arh = skrijArhivirane(sviZadaci || [], sakrijArhivirane !== false);
+      const tasks = arh.zadaci;
+      const skrivenoHTML = arh.skriveno ? '<div class="arhiva-skriveno">' + escapeHtml(_Tv('arhiva_skriveno', 'skriveno {n} arhiviranih', { n: arh.skriveno })) + '</div>' : '';
       if (!tasks || tasks.length === 0) {
-        container.innerHTML = '<div class="empty">No tasks linked</div>';
+        container.innerHTML = skrivenoHTML + '<div class="empty">No tasks linked</div>';
         return;
       }
 
-      container.innerHTML = tasks.map(task => \`
+      container.innerHTML = skrivenoHTML + tasks.map(task => \`
         <div class="task-list-item">
           <span>\${task.id} - \${task.title}</span>
           <span class="task-status \${task.status}">\${task.status}</span>
@@ -8611,6 +8659,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         loadDezurni();
         loadConcurrency();
         loadRevizija();
+        loadArhivaPrikaz();
         loadAutonomija();
         loadTelegram();
         loadUlaznaVrata();
@@ -10074,6 +10123,43 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
       } catch(e) {
         alert('Greška pri spremanju revizije: ' + e.message);
         if (btn) btn.disabled = false;
+      }
+    }
+
+    // ── TASK-6060: sakrij arhivirane (oznaka arhiva) iz pregleda zadataka — sprema se odmah na klik ─────
+    async function loadArhivaPrikaz() {
+      var el = document.getElementById('info-arhiva-content');
+      if (!el) return;
+      try {
+        var d = await (await fetch('/api/config/arhiva')).json();
+        if (d.error) throw new Error(d.error);
+        var h = (d.povijest || []).slice(0, 5).map(function (r) {
+          return '<li>' + _esc(r.changed_at ? _kad(r.changed_at) : '') + ' — ' + _esc(String(r.old_value == null ? '—' : r.old_value)) + ' → ' + _esc(String(r.new_value)) + ' (' + _esc(r.changed_by) + ')</li>';
+        }).join('');
+        var po = Object.keys(d.poStatusu || {}).map(function (k) { return _esc(k) + ' ' + _esc(String(d.poStatusu[k])); }).join(', ');
+        el.innerHTML = '<div class="usp-red"><label><input type="checkbox" id="arhiva-sakrij" data-sk-izuzmi="1"' + (d.sakrij ? ' checked' : '') +
+            ' onchange="spremiArhivaPrikaz(this)"> ' + _T('cfg_arhiva_sakrij', 'Sakrij arhivirane zadatke (oznaka arhiva) iz pregleda zadataka') + '</label></div>' +
+          '<div class="cfg-napomena">' + _esc(_Tv('cfg_arhiva_napomena', 'Arhiviranih sada: {n}. Samo prikaz — status, API, daemon i tjedni pregled blokiranih ostaju isti.', { n: d.arhiviranih })) +
+            (po ? ' (' + po + ')' : '') + '</div>' +
+          (h ? '<ul class="cfg-povijest">' + h + '</ul>' : '');
+      } catch(e) {
+        el.innerHTML = '<div class="empty">Greška: ' + _esc(e.message) + '</div>';
+      }
+    }
+    async function spremiArhivaPrikaz(cb) {
+      cb.disabled = true;
+      try {
+        var res = await fetch('/api/config/arhiva', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sakrij: !!cb.checked, by: 'vlasnik', source: 'config' }) });
+        var d = await res.json();
+        if (!res.ok || d.error) throw new Error(d.error || 'save failed');
+        sakrijArhivirane = d.sakrij !== false;
+        renderTasks();
+        await loadArhivaPrikaz();
+      } catch(e) {
+        alert('Greška pri spremanju: ' + e.message);
+        cb.checked = !cb.checked;
+        cb.disabled = false;
       }
     }
 
@@ -15886,6 +15972,44 @@ function handleRevizijaConfigGet(): Response {
   }
 }
 
+// ─── TASK-6060: sakrij arhivirane (kvačica u Configu) ──────────────────────────────────────────
+// Samo prikaz na ploči: `/api/tasks` ostaje isti, daemon/StaleWatchdog/tjedni pregled ga ne čitaju.
+function arhivaPayload() {
+  const cur = revDb(db => citajSakrijArhivu(db))
+  const arhivirani = (taskManager.getTasks({} as any) as any[]).filter(jeArhiviran)
+  const poStatusu: Record<string, number> = {}
+  for (const t of arhivirani) poStatusu[t.status] = (poStatusu[t.status] || 0) + 1
+  return {
+    kljuc: SAKRIJ_ARHIVU_KLJUC, zadano: SAKRIJ_ARHIVU_ZADANO, oznaka: ARHIVA_OZNAKA, ...cur,
+    arhiviranih: arhivirani.length, poStatusu,
+    povijest: revDb(db => povijestSakrijArhivu(db, 10)),
+  }
+}
+
+function handleArhivaGet(): Response {
+  try {
+    return new Response(JSON.stringify(arhivaPayload()), { headers: { 'Content-Type': 'application/json' } })
+  } catch (error) {
+    return new Response(JSON.stringify({ error: String(error) }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+  }
+}
+
+/** PUT /api/config/arhiva — {"sakrij": true|false, "by": "vlasnik"}. */
+async function handleArhivaPut(req: Request): Promise<Response> {
+  const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } })
+  let body: any
+  try { body = await req.json() } catch { return json({ error: 'Neispravno JSON tijelo' }, 400) }
+  const p = parsirajSakrij(body?.sakrij)
+  if (!p.ok) return json({ error: p.error }, 400)
+  const by = typeof body.by === 'string' && body.by.trim() ? body.by.trim().slice(0, 64) : 'config'
+  const source = typeof body.source === 'string' && body.source.trim() ? body.source.trim().slice(0, 32) : 'config'
+  const ch = revDb(db => postaviSakrijArhivu(db, p.value, by, source), false)
+  console.log(`[API] Sakrij arhivirane: ${ch.oldValue ?? '—'}→${ch.newValue}${ch.changed ? '' : ' (bez promjene)'} (${by}, ${source})`)
+  const message = JSON.stringify({ type: 'arhiva_changed', sakrij: ch.newValue, by })
+  wsClients.forEach(client => { try { client.send(message) } catch { wsClients.delete(client) } })
+  return json({ ...arhivaPayload(), change: ch })
+}
+
 /** Atomičan upis JSON-a (poluzapisana datoteka kod čitatelja = fail-open). */
 function upisiJsonAtomicno(put: string, obj: unknown): void {
   const tmp = `${put}.tmp-${process.pid}`
@@ -18479,6 +18603,8 @@ async function obradiZahtjev(req: Request): Promise<Response | undefined> {
       return handleOdBota(req, url.pathname.slice('/api/razgovor/od-bota'.length))
     }
     if (url.pathname === '/api/razgovor/od-bota/stanje' && req.method === 'GET') return handleOdBota(req, '/stanje')
+    if (url.pathname === '/api/config/arhiva' && req.method === 'GET') return handleArhivaGet()
+    if (url.pathname === '/api/config/arhiva' && req.method === 'PUT') return handleArhivaPut(req)
     if (url.pathname === '/api/config/revizija-blokiranih' && req.method === 'GET') return handleRevizijaConfigGet()
     if (url.pathname === '/api/config/revizija-blokiranih' && req.method === 'PUT') return handleRevizijaConfigPut(req)
     if (url.pathname === '/api/blokirani/revizija' && req.method === 'GET') return handleBlokiraniRevizija()
@@ -19059,7 +19185,7 @@ async function obradiZahtjev(req: Request): Promise<Response | undefined> {
     // Serve HTML UI
     if (url.pathname === '/' || url.pathname === '/index.html') {
       // TASK-5368: zona se čita pri svakom posluživanju (TM_ZONA iz okoline procesa).
-      return new Response(ugradiPrikazVremena(HTML_TEMPLATE, zonaPrikaza()), {
+      return new Response(ugradiArhivu(ugradiPrikazVremena(HTML_TEMPLATE, zonaPrikaza())), {
         headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-cache, no-store, must-revalidate', 'Pragma': 'no-cache' }
       })
     }

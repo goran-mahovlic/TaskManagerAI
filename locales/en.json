@@ -1173,5 +1173,9 @@
   "tajne_otvori_bota": "open @{bot} and press Start, then Save again",
   "vr_n_poruka": "{broj} messages",
   "prj_poruka_ukupno": "user messages in total",
-  "vr_izvor_pripisa": "attribution"
+  "vr_izvor_pripisa": "attribution",
+  "cfg_kartica_arhiva": "Archived tasks",
+  "cfg_arhiva_napomena": "Archived right now: {n}. Display only — status, API, daemon and the weekly blocked review are unchanged.",
+  "arhiva_skriveno": "{n} archived hidden",
+  "cfg_arhiva_sakrij": "Hide archived tasks (arhiva tag) from the task views"
 }
