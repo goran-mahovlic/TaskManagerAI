@@ -2,10 +2,12 @@
 // JEDNA kvačica na Config stranici: skriva li pregled zadataka (ploča, popis zadataka projekta)
 // ARHIVIRANE zadatke — bez obzira na status (blocked, cancelled, completed, pending…).
 //
-// „Arhiviran” je ovdje definiran JEDNOM: oznaka `arhiva` (izvor istine — tjedni pregled
-// blokiranih i gumb „[ARHIVA]” na kartici je dodaju) ili, kao zastarjeli zapis iste stvari,
-// naslov koji počinje s `[ARHIVA]`. Ploča u pregledniku dobiva IZVOR ovih funkcija
-// (`skriptaArhive`), ne prepisanu kopiju.
+// „Arhiviran” je ovdje definiran JEDNOM (`razlogArhive`):
+//   • 'oznaka'  — oznaka `arhiva` (izvor istine — tjedni pregled blokiranih i gumb „[ARHIVA]” je
+//                 dodaju) ili, kao zastarjeli zapis iste stvari, naslov koji počinje s `[ARHIVA]`;
+//   • 'projekt' — projekt zadatka ima `projects.status = archived`. Izvodi se iz statusa projekta
+//                 (zadacima se NE dopisuje oznaka), pa arhiviranje projekta vrijedi odmah.
+// Ploča u pregledniku dobiva IZVOR ovih funkcija (`skriptaArhive`), ne prepisanu kopiju.
 //
 // Filtar je SAMO prikaz: status se ne mijenja, `/api/tasks` vraća sve kao i prije, a daemon,
 // StaleWatchdog i tjedni pregled blokiranih ovu postavku ne čitaju.
@@ -24,32 +26,45 @@ export const OZNAKA_SKRIPTE_ARHIVE = '/*__ARHIVA_PRIKAZ__*/'
 // Funkcije ispod idu u preglednik kao izvor (`.toString()`): bez uvoza i vanjskih imena
 // osim međusobnih poziva.
 
-export function jeArhiviran(t: { title?: string; tags?: unknown } | null | undefined): boolean {
-  if (!t) return false
+type ZadatakArhive = { title?: string; tags?: unknown; projectId?: string | null; project_id?: string | null }
+
+/** 'oznaka' | 'projekt' | null. `arhiviraniProjekti` = ID-jevi projekata sa status = archived. */
+export function razlogArhive(t: ZadatakArhive | null | undefined, arhiviraniProjekti?: string[] | null): 'oznaka' | 'projekt' | null {
+  if (!t) return null
   var tags: any = t.tags
   var popis: unknown[] = Array.isArray(tags) ? tags : (typeof tags === 'string' ? tags.split(',') : [])
   for (var i = 0; i < popis.length; i++) {
-    if (String(popis[i]).trim().toLowerCase() === 'arhiva') return true
+    if (String(popis[i]).trim().toLowerCase() === 'arhiva') return 'oznaka'
   }
-  return /^\s*\[ARHIVA\]/i.test(String(t.title || ''))
+  if (/^\s*\[ARHIVA\]/i.test(String(t.title || ''))) return 'oznaka'
+  var pid = t.projectId || t.project_id
+  if (pid && arhiviraniProjekti && arhiviraniProjekti.indexOf(pid) >= 0) return 'projekt'
+  return null
 }
 
-export function skrijArhivirane<T extends { title?: string; tags?: unknown }>(
-  zadaci: T[], sakrij: boolean,
-): { zadaci: T[]; skriveno: number } {
-  if (!sakrij) return { zadaci: zadaci, skriveno: 0 }
+export function jeArhiviran(t: ZadatakArhive | null | undefined, arhiviraniProjekti?: string[] | null): boolean {
+  return razlogArhive(t, arhiviraniProjekti) !== null
+}
+
+export function skrijArhivirane<T extends ZadatakArhive>(
+  zadaci: T[], sakrij: boolean, arhiviraniProjekti?: string[] | null,
+): { zadaci: T[]; skriveno: number; oznaka: number; projekt: number } {
+  if (!sakrij) return { zadaci: zadaci, skriveno: 0, oznaka: 0, projekt: 0 }
   var ostali: T[] = []
-  var skriveno = 0
+  var oznaka = 0
+  var projekt = 0
   for (var i = 0; i < zadaci.length; i++) {
-    if (jeArhiviran(zadaci[i])) skriveno++
+    var r = razlogArhive(zadaci[i], arhiviraniProjekti)
+    if (r === 'oznaka') oznaka++
+    else if (r === 'projekt') projekt++
     else ostali.push(zadaci[i])
   }
-  return { zadaci: ostali, skriveno: skriveno }
+  return { zadaci: ostali, skriveno: oznaka + projekt, oznaka: oznaka, projekt: projekt }
 }
 
 /** Skripta za ploču: iste funkcije kao na poslužitelju. */
 export function skriptaArhive(): string {
-  return [jeArhiviran.toString(), skrijArhivirane.toString(), saOznakomArhive.toString()].join('\n')
+  return [razlogArhive.toString(), jeArhiviran.toString(), skrijArhivirane.toString(), saOznakomArhive.toString()].join('\n')
 }
 
 export function ugradiArhivu(html: string): string {
@@ -106,6 +121,13 @@ export function postaviSakrijArhivu(db: Database, sakrij: boolean, by: string, s
       .run(SAKRIJ_ARHIVU_KLJUC, staro === null ? null : String(staro), String(sakrij), by, source)
     return { oldValue: staro, newValue: sakrij, changedBy: by, changed: true }
   })()
+}
+
+/** ID-jevi projekata sa status = archived (prazno ako tablice nema). */
+export function arhiviraniProjekti(db: Database): string[] {
+  try {
+    return (db.query("SELECT id FROM projects WHERE status = 'archived' ORDER BY id").all() as any[]).map(r => String(r.id))
+  } catch { return [] }
 }
 
 export function povijestSakrijArhivu(db: Database, n = 10): Array<Record<string, unknown>> {

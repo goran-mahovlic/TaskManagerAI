@@ -21,9 +21,9 @@ function povijest(): Array<any> {
   try { return db.query("SELECT key, old_value, new_value, changed_by, source FROM settings_history WHERE key = 'ui.sakrij_arhivirane' ORDER BY id").all() as any } finally { db.close() }
 }
 
-async function zadatak(title: string, status: string, tags: string[] = []): Promise<string> {
+async function zadatak(title: string, status: string, tags: string[] = [], projectId?: string): Promise<string> {
   const r = await fetch(`${p!.url}/api/tasks`, { method: 'POST', headers: json,
-    body: JSON.stringify({ title, description: 'test TASK-6060 — skrivanje arhiviranih iz pregleda', assignee: 'goran', tags }) })
+    body: JSON.stringify({ title, description: 'test TASK-6060 — skrivanje arhiviranih iz pregleda', assignee: 'goran', tags, ...(projectId ? { projectId } : {}) }) })
   const t = await r.json() as any
   const id = t.id || t.task?.id
   expect(id).toBeTruthy()
@@ -43,10 +43,21 @@ describe('HTTP /api/config/arhiva', () => {
     await zadatak('stari pending', 'pending', ['arhiva'])
     await zadatak('živi blokirani', 'blocked')
     await zadatak('živi pending', 'pending')
+    // arhivirani projekt: zadaci se skrivaju po statusu projekta, BEZ oznake
+    const pr = await (await fetch(`${p.url}/api/projects`, { method: 'POST', headers: json, body: JSON.stringify({ id: 'CUBES_TEST', name: 'Cubes test' }) })).json() as any
+    const pid = pr.id || pr.project?.id || 'CUBES_TEST'
+    const c1 = await zadatak('Cubes blokiran 1', 'blocked', [], pid)
+    await zadatak('Cubes blokiran 2', 'blocked', [], pid)
+    expect((await (await fetch(`${p.url}${RUTA}`)).json() as any).poRazlogu).toEqual({ oznaka: 4, projekt: 0 })
+    expect((await fetch(`${p.url}/api/projects/${pid}`, { method: 'PUT', headers: json, body: JSON.stringify({ status: 'archived' }) })).status).toBe(200)
 
     const g0 = await (await fetch(`${p.url}${RUTA}`)).json() as any
-    expect(g0).toMatchObject({ kljuc: 'ui.sakrij_arhivirane', sakrij: true, zadano: true, oznaka: 'arhiva', arhiviranih: 4, povijest: [] })
-    expect(g0.poStatusu).toEqual({ blocked: 2, cancelled: 1, pending: 1 })
+    expect(g0).toMatchObject({ kljuc: 'ui.sakrij_arhivirane', sakrij: true, zadano: true, oznaka: 'arhiva', arhiviranih: 6, povijest: [],
+      poRazlogu: { oznaka: 4, projekt: 2 }, arhiviraniProjekti: [pid] })
+    expect(g0.poStatusu).toEqual({ blocked: 4, cancelled: 1, pending: 1 })
+    // oznaka se zadatku NE dopisuje
+    const zc = await (await fetch(`${p.url}/api/tasks/${c1}`)).json() as any
+    expect(((zc.task || zc).tags || []).includes('arhiva')).toBe(false)
 
     const r1 = await fetch(`${p.url}${RUTA}`, { method: 'PUT', headers: json, body: JSON.stringify({ sakrij: false, by: 'goran', source: 'config' }) })
     expect(r1.status).toBe(200)
@@ -67,14 +78,15 @@ describe('HTTP /api/config/arhiva', () => {
     // filtar je SAMO prikaz: /api/tasks i dalje vraća sve, statusi isti
     const svi = await (await fetch(`${p.url}/api/tasks`)).json() as any
     const popis = Array.isArray(svi) ? svi : svi.tasks
-    expect(popis.length).toBe(6)
-    expect(popis.filter((t: any) => t.status === 'blocked').length).toBe(2 + 1)
+    expect(popis.length).toBe(8)
+    expect(popis.filter((t: any) => t.status === 'blocked').length).toBe(2 + 1 + 2)
   }, 30000)
 
   test('stranica: izvor funkcija ugrađen, kartica s kvačicom i brojač', async () => {
     const html = await (await fetch(`${p!.url}/`)).text()
     expect(html).not.toContain('/*__ARHIVA_PRIKAZ__*/')
     expect(html).toContain('function jeArhiviran')
+    expect(html).toContain('function razlogArhive')
     expect(html).toContain('function skrijArhivirane')
     expect(html).toContain('function saOznakomArhive')
     expect(html).toContain('id="info-arhiva-card"')

@@ -5,7 +5,7 @@
 import { describe, test, expect } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import {
-  jeArhiviran, skrijArhivirane, skriptaArhive, ugradiArhivu, OZNAKA_SKRIPTE_ARHIVE, saOznakomArhive,
+  jeArhiviran, razlogArhive, arhiviraniProjekti, skrijArhivirane, skriptaArhive, ugradiArhivu, OZNAKA_SKRIPTE_ARHIVE, saOznakomArhive,
   citajSakrijArhivu, postaviSakrijArhivu, povijestSakrijArhivu, parsirajSakrij, SAKRIJ_ARHIVU_KLJUC,
 } from '../src/core/ArhivaPrikaz'
 
@@ -38,8 +38,33 @@ describe('jeArhiviran', () => {
     expect(on.zadaci.length).toBe(30)
     expect(on.zadaci.some(jeArhiviran)).toBe(false)
     const off = skrijArhivirane(zadaci, false)
-    expect(off).toEqual({ zadaci, skriveno: 0 })
+    expect(off).toEqual({ zadaci, skriveno: 0, oznaka: 0, projekt: 0 })
     expect(off.zadaci).toBe(zadaci)
+  })
+  test('arhivirani projekt (projects.status = archived): skriven bez oznake, brojač razdvaja razlog', () => {
+    const arhP = ['CUBES_2026', 'PRJ-001']
+    const cubes = Array.from({ length: 9 }, (_, i) => ({ ...t(`TASK-${2461 + i}`, 'blocked', `Cubes ${i}`), projectId: 'CUBES_2026' }))
+    const zadaci = [
+      ...cubes,
+      { ...t('X1', 'blocked', '[ARHIVA] x'), projectId: 'CUBES_2026' },     // oznaka ima prednost
+      { ...t('X2', 'pending', 'snake'), project_id: 'PRJ-001' },           // snake_case iz baze
+      { ...t('Z1', 'blocked', 'živi'), projectId: 'PRJ-048' },
+      t('Z2', 'pending', 'bez projekta'),
+    ]
+    expect(razlogArhive(cubes[0], arhP)).toBe('projekt')
+    expect(razlogArhive(cubes[0], [])).toBeNull()
+    expect(razlogArhive(cubes[0])).toBeNull()
+    expect(razlogArhive(zadaci[9], arhP)).toBe('oznaka')
+    const on = skrijArhivirane(zadaci, true, arhP)
+    expect(on).toMatchObject({ skriveno: 11, oznaka: 1, projekt: 10 })
+    expect(on.zadaci.map(z => z.id)).toEqual(['Z1', 'Z2'])
+    expect(skrijArhivirane(zadaci, false, arhP).zadaci.length).toBe(13)
+  })
+  test('arhiviraniProjekti čita projects.status; bez tablice prazno', () => {
+    const d = new Database(':memory:')
+    expect(arhiviraniProjekti(d)).toEqual([])
+    d.exec("CREATE TABLE projects (id TEXT PRIMARY KEY, status TEXT); INSERT INTO projects VALUES ('B','archived'),('A','archived'),('C','active')")
+    expect(arhiviraniProjekti(d)).toEqual(['A', 'B'])
   })
   test('saOznakomArhive dodaje arhiva jednom', () => {
     expect(saOznakomArhive(['a'])).toEqual(['a', 'arhiva'])
@@ -57,6 +82,7 @@ describe('skripta za preglednik', () => {
     expect(f.jeArhiviran(t('A', 'blocked', '[ARHIVA] x'))).toBe(true)
     expect(f.jeArhiviran(t('A', 'blocked', 'x'))).toBe(false)
     expect(f.skrijArhivirane([t('A', 'blocked', '[ARHIVA] x'), t('B', 'blocked', 'y')], true).skriveno).toBe(1)
+    expect(f.skrijArhivirane([{ ...t('C', 'blocked', 'c'), projectId: 'P' }], true, ['P'])).toMatchObject({ skriveno: 1, projekt: 1 })
   })
   test('ugradiArhivu zamjenjuje oznaku', () => {
     const h = ugradiArhivu(`<script>${OZNAKA_SKRIPTE_ARHIVE}</script>`)

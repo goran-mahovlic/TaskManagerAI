@@ -111,7 +111,7 @@ import { KonfiguracijskiRegistar } from './core/orchestrator/AgentRegistry'
 import { readPauseState, writePauseState, describePause } from './core/PauseControl'
 import { parseInstructionInput } from './core/TaskInstructions'
 import { parseConcurrencyInput, formatConcurrencyChange, CONCURRENCY_ENV, CONCURRENCY_MIN, CONCURRENCY_MAX, CONCURRENCY_DEFAULT } from './core/ConcurrencySetting'
-import { ugradiArhivu, jeArhiviran, citajSakrijArhivu, postaviSakrijArhivu, povijestSakrijArhivu, parsirajSakrij, SAKRIJ_ARHIVU_KLJUC, SAKRIJ_ARHIVU_ZADANO, ARHIVA_OZNAKA } from './core/ArhivaPrikaz'
+import { ugradiArhivu, razlogArhive, arhiviraniProjekti, citajSakrijArhivu, postaviSakrijArhivu, povijestSakrijArhivu, parsirajSakrij, SAKRIJ_ARHIVU_KLJUC, SAKRIJ_ARHIVU_ZADANO, ARHIVA_OZNAKA } from './core/ArhivaPrikaz'
 import { parseAutonomyInput, formatAutonomyChanges, usageZone, AUTONOMY_DEFAULTS, AUTONOMY_MIN, AUTONOMY_MAX, AUTONOMY_KEYS, AUTONOMY_CACHE_MS } from './core/AutonomyThresholdSetting'
 import { spremiSkupinu, upisiAuditSkupine, type SkupinaZapis } from './core/SkupinaPostavki'
 import { parsirajZahtjev as parsirajRasporedZahtjev, klijentskaLogikaJS as rasporedKlijentskaLogikaJS } from './core/ConfigRaspored'
@@ -3349,6 +3349,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     // TASK-6060: jeArhiviran/skrijArhivirane/saOznakomArhive — izvor iz core/ArhivaPrikaz.ts.
     /*__ARHIVA_PRIKAZ__*/
     let sakrijArhivirane = null;   // null = još nije učitano s /api/config/arhiva
+    let arhiviraniProjektiPloce = [];   // ID-jevi projekata sa status = archived (isti izvor: /api/config/arhiva)
     let ws;
     let currentFilter = 'all';
     let currentProjectFilter = '';
@@ -3564,6 +3565,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
           // TASK-6060: kvačica arhiviranih promijenjena (Config ili curl) — odmah na svim ekranima.
           if (data.type === 'arhiva_changed') {
             sakrijArhivirane = data.sakrij !== false;
+            if (Array.isArray(data.arhiviraniProjekti)) arhiviraniProjektiPloce = data.arhiviraniProjekti;
             renderTasks();
             if (typeof loadArhivaPrikaz === 'function') loadArhivaPrikaz();
           }
@@ -3629,9 +3631,18 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     async function ucitajSakrijArhivu() {
       try {
         const r = await fetch('/api/config/arhiva', { signal: rokSignal(10000) });
-        if (r.ok) { const d = await r.json(); sakrijArhivirane = d.sakrij !== false; return; }
+        if (r.ok) {
+          const d = await r.json();
+          sakrijArhivirane = d.sakrij !== false;
+          arhiviraniProjektiPloce = Array.isArray(d.arhiviraniProjekti) ? d.arhiviraniProjekti : [];
+          return;
+        }
       } catch (err) { console.error('Failed to fetch /api/config/arhiva:', err); }
       if (sakrijArhivirane === null) sakrijArhivirane = true;
+    }
+    function tekstSkrivenihArhiva(arh) {
+      return _Tv('arhiva_skriveno_razlozi', 'skriveno {n} (oznaka arhiva: {oznaka}, arhivirani projekt: {projekt})',
+        { n: arh.skriveno, oznaka: arh.oznaka, projekt: arh.projekt });
     }
 
     async function fetchTasks(opcije) {
@@ -3691,7 +3702,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
           await fetchUnverified();
         }
         await fetchUputeStanje();
-        if (sakrijArhivirane === null) await ucitajSakrijArhivu();
+        if (sakrijArhivirane === null || puni) await ucitajSakrijArhivu();
         renderTasks();
         updateStats();
         updateAgentFilter();
@@ -3843,11 +3854,11 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
       // Broje se samo oni koji bi inače bili u nekom stupcu (otkazani ionako nemaju stupac).
       const naPloci = (currentFilter === 'all' ? tasks : tasks.filter(t => t.assignee === currentFilter))
         .filter(function (t) { return t.status === 'in_progress' || t.status === 'pending' || t.status === 'blocked' || t.status === 'completed'; });
-      const arh = skrijArhivirane(naPloci, sakrijArhivirane !== false);
+      const arh = skrijArhivirane(naPloci, sakrijArhivirane !== false, arhiviraniProjektiPloce);
       const filtered = arh.zadaci;
       const arhEl = document.getElementById('arhiva-skriveno');
       if (arhEl) {
-        arhEl.textContent = arh.skriveno ? _Tv('arhiva_skriveno', 'skriveno {n} arhiviranih', { n: arh.skriveno }) : '';
+        arhEl.textContent = arh.skriveno ? tekstSkrivenihArhiva(arh) : '';
         arhEl.style.display = arh.skriveno ? '' : 'none';
       }
       const poId = new Map(tasks.map(function (t) { return [t.id, t]; }));
@@ -7419,9 +7430,9 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     function renderProjectTasks(sviZadaci) {
       const container = document.getElementById('project-detail-tasks');
       // TASK-6060: arhivirani (oznaka arhiva) skriveni kao i na ploči, uz brojač.
-      const arh = skrijArhivirane(sviZadaci || [], sakrijArhivirane !== false);
+      const arh = skrijArhivirane(sviZadaci || [], sakrijArhivirane !== false, arhiviraniProjektiPloce);
       const tasks = arh.zadaci;
-      const skrivenoHTML = arh.skriveno ? '<div class="arhiva-skriveno">' + escapeHtml(_Tv('arhiva_skriveno', 'skriveno {n} arhiviranih', { n: arh.skriveno })) + '</div>' : '';
+      const skrivenoHTML = arh.skriveno ? '<div class="arhiva-skriveno">' + escapeHtml(tekstSkrivenihArhiva(arh)) + '</div>' : '';
       if (!tasks || tasks.length === 0) {
         container.innerHTML = skrivenoHTML + '<div class="empty">No tasks linked</div>';
         return;
@@ -10137,10 +10148,12 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
           return '<li>' + _esc(r.changed_at ? _kad(r.changed_at) : '') + ' — ' + _esc(String(r.old_value == null ? '—' : r.old_value)) + ' → ' + _esc(String(r.new_value)) + ' (' + _esc(r.changed_by) + ')</li>';
         }).join('');
         var po = Object.keys(d.poStatusu || {}).map(function (k) { return _esc(k) + ' ' + _esc(String(d.poStatusu[k])); }).join(', ');
+        var raz = _Tv('cfg_arhiva_razlozi', 'oznaka arhiva: {oznaka}, arhivirani projekt: {projekt} ({projekti})',
+          { oznaka: (d.poRazlogu || {}).oznaka || 0, projekt: (d.poRazlogu || {}).projekt || 0, projekti: (d.arhiviraniProjekti || []).length });
         el.innerHTML = '<div class="usp-red"><label><input type="checkbox" id="arhiva-sakrij" data-sk-izuzmi="1"' + (d.sakrij ? ' checked' : '') +
-            ' onchange="spremiArhivaPrikaz(this)"> ' + _T('cfg_arhiva_sakrij', 'Sakrij arhivirane zadatke (oznaka arhiva) iz pregleda zadataka') + '</label></div>' +
+            ' onchange="spremiArhivaPrikaz(this)"> ' + _T('cfg_arhiva_sakrij', 'Sakrij arhivirane zadatke (oznaka arhiva ili arhivirani projekt) iz pregleda zadataka') + '</label></div>' +
           '<div class="cfg-napomena">' + _esc(_Tv('cfg_arhiva_napomena', 'Arhiviranih sada: {n}. Samo prikaz — status, API, daemon i tjedni pregled blokiranih ostaju isti.', { n: d.arhiviranih })) +
-            (po ? ' (' + po + ')' : '') + '</div>' +
+            ' ' + _esc(raz) + (po ? ' — ' + po : '') + '</div>' +
           (h ? '<ul class="cfg-povijest">' + h + '</ul>' : '');
       } catch(e) {
         el.innerHTML = '<div class="empty">Greška: ' + _esc(e.message) + '</div>';
@@ -10154,6 +10167,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
         var d = await res.json();
         if (!res.ok || d.error) throw new Error(d.error || 'save failed');
         sakrijArhivirane = d.sakrij !== false;
+        if (Array.isArray(d.arhiviraniProjekti)) arhiviraniProjektiPloce = d.arhiviraniProjekti;
         renderTasks();
         await loadArhivaPrikaz();
       } catch(e) {
@@ -15976,12 +15990,18 @@ function handleRevizijaConfigGet(): Response {
 // Samo prikaz na ploči: `/api/tasks` ostaje isti, daemon/StaleWatchdog/tjedni pregled ga ne čitaju.
 function arhivaPayload() {
   const cur = revDb(db => citajSakrijArhivu(db))
-  const arhivirani = (taskManager.getTasks({} as any) as any[]).filter(jeArhiviran)
+  const projekti = revDb(db => arhiviraniProjekti(db))
   const poStatusu: Record<string, number> = {}
-  for (const t of arhivirani) poStatusu[t.status] = (poStatusu[t.status] || 0) + 1
+  const poRazlogu = { oznaka: 0, projekt: 0 }
+  for (const t of taskManager.getTasks({} as any) as any[]) {
+    const r = razlogArhive(t, projekti)
+    if (!r) continue
+    poRazlogu[r]++
+    poStatusu[t.status] = (poStatusu[t.status] || 0) + 1
+  }
   return {
     kljuc: SAKRIJ_ARHIVU_KLJUC, zadano: SAKRIJ_ARHIVU_ZADANO, oznaka: ARHIVA_OZNAKA, ...cur,
-    arhiviranih: arhivirani.length, poStatusu,
+    arhiviranih: poRazlogu.oznaka + poRazlogu.projekt, poRazlogu, poStatusu, arhiviraniProjekti: projekti,
     povijest: revDb(db => povijestSakrijArhivu(db, 10)),
   }
 }
@@ -16005,9 +16025,10 @@ async function handleArhivaPut(req: Request): Promise<Response> {
   const source = typeof body.source === 'string' && body.source.trim() ? body.source.trim().slice(0, 32) : 'config'
   const ch = revDb(db => postaviSakrijArhivu(db, p.value, by, source), false)
   console.log(`[API] Sakrij arhivirane: ${ch.oldValue ?? '—'}→${ch.newValue}${ch.changed ? '' : ' (bez promjene)'} (${by}, ${source})`)
-  const message = JSON.stringify({ type: 'arhiva_changed', sakrij: ch.newValue, by })
+  const payload = arhivaPayload()
+  const message = JSON.stringify({ type: 'arhiva_changed', sakrij: ch.newValue, arhiviraniProjekti: payload.arhiviraniProjekti, by })
   wsClients.forEach(client => { try { client.send(message) } catch { wsClients.delete(client) } })
-  return json({ ...arhivaPayload(), change: ch })
+  return json({ ...payload, change: ch })
 }
 
 /** Atomičan upis JSON-a (poluzapisana datoteka kod čitatelja = fail-open). */

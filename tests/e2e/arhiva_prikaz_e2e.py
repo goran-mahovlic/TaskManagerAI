@@ -1,7 +1,8 @@
 """TASK-6060 — kvačica „sakrij arhivirane” u pravom pregledniku (Chromium).
 
 Na zadanoj ploči:
-  1. kvačica ON  → nijedna kartica arhiviranog zadatka (oznaka arhiva / prefiks [ARHIVA]) nije
+  1. kvačica ON  → nijedna kartica arhiviranog zadatka (oznaka arhiva / prefiks [ARHIVA] /
+     projekt sa status = archived; --ids zadani ID-jevi) nije
      na ploči, brojač „skriveno N” = broj arhiviranih koji bi inače bili u stupcu;
   2. PUT sakrij=false (kao klik u Configu, drugi kanal) → ISTA stranica bez osvježavanja (WS)
      pokazuje sve; broj kartica = ON + N;
@@ -19,6 +20,7 @@ def arg(ime, zadano=None):
 URL = arg('--url', 'http://127.0.0.1:17781')
 SNIMKE = arg('--snimke')
 BY = arg('--by', 'e2e-task6060')
+IDS = [x for x in (arg('--ids', '') or '').split(',') if x]
 rez = []
 
 def provjeri(ime, uvjet, info=''):
@@ -36,7 +38,7 @@ KARTICE = "Array.from(document.querySelectorAll('.task-card .priority-badge[data
 OCEKIVANO = """() => {
   const st = ['in_progress', 'pending', 'blocked', 'completed'];
   const na = tasks.filter(t => st.includes(t.status) && (currentFilter === 'all' || t.assignee === currentFilter));
-  return { sve: na.map(t => t.id), arh: na.filter(jeArhiviran).map(t => t.id) };
+  return { sve: na.map(t => t.id), arh: na.filter(t => jeArhiviran(t, arhiviraniProjektiPloce)).map(t => t.id) };
 }"""
 
 async def main():
@@ -56,6 +58,8 @@ async def main():
         n = len(o['arh'])
         print(f"ON: kartica {len(on)}, arhiviranih u stupcima {n}, brojač „{badge}”")
         provjeri('ON: nijedan arhivirani na ploči', not (on & set(o['arh'])), f"presjek={sorted(on & set(o['arh']))[:5]}")
+        if IDS:
+            provjeri('ON: zadani ID-jevi nisu na ploči', not (on & set(IDS)), f"{len(IDS)} ID, na ploči: {sorted(on & set(IDS))}")
         provjeri('ON: brojač pokazuje N', (str(n) in badge) if n else badge == '', badge)
         if SNIMKE: await s.screenshot(path=f'{SNIMKE}/arhiva_on.png', full_page=False)
 
@@ -64,6 +68,8 @@ async def main():
         await s.wait_for_timeout(500)
         off = set(await s.evaluate(KARTICE))
         print(f"OFF (bez osvježavanja): kartica {len(off)}")
+        if IDS:
+            provjeri('OFF: zadani ID-jevi na ploči', set(IDS) <= off, f"fali={sorted(set(IDS) - off)}")
         provjeri('OFF uživo (WS): svi arhivirani na ploči', set(o['arh']) <= off, f"fali={sorted(set(o['arh']) - off)[:5]}")
         provjeri('OFF: kartica = ON + N', len(off) == len(on) + n, f"{len(off)} = {len(on)} + {n}")
         provjeri('OFF: brojač skriven', not await s.is_visible('#arhiva-skriveno'))
