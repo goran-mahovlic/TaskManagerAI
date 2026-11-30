@@ -1,3 +1,15 @@
+## 2026-11-30 — šetnja mape zadatka ne prati poveznice, nalazi `TASK-id_ime/` (TASK-6295)
+
+- `src/core/Isporuka.ts` `nadjiIsporuke` (nalaz P2 sigurnosnog pregleda TASK-6288): šetnja mape
+  zadatka koristila je `statSync`, pa je symlink `<mapa>/x.pdf -> <tuđa mapa>/izvjestaj.pdf` prolazio
+  kritičara, iako isti put iz izvještaja i GitCommitGate odbijaju („pripada drugom zadatku”), a
+  symlink na `/etc` šetao se do dubine 3. Sad `lstatSync` i poveznice se preskaču (i mapa zadatka
+  koja je poveznica); nađena datoteka mora ostati u bazi (`unutarKorijena`) i ne smije biti `tuda`.
+- P3: grana mape tražila je samo `<baza>/TASK-id/`, a mape su `TASK-id_ime/` i pod `zadaci/`
+  ($REGOC_TASK_DIR) — sad se pretražuju `<baza>/[zadaci/]TASK-id[_ime]/` (ID je granica riječi).
+- `tests/isporuka.test.ts`: 5 testova (g) — symlink na tuđu isporuku, na direktorij izvan
+  korijena, mapa-poveznica, obična datoteka uz poveznicu, mape s imenom.
+
 ## 2026-11-30 — pre-push vratar u .githooks (TASK-6297)
 
 - `.githooks/pre-push` (novo): uz `core.hooksPath=.githooks` git nikad ne izvodi `.git/hooks/pre-push`,

@@ -15,7 +15,7 @@
  */
 
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, symlinkSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import {
@@ -374,5 +374,54 @@ describe('(f) isporuka vezana uz zadatak (TASK-5785)', () => {
       expect(o.verdict.status).toBe('pass')
       expect(o.verdict.reason).toContain('samo potpis')
     } finally { process.env.PATH = prije }
+  })
+})
+
+// TASK-6295 (nalaz P2/P3 sigurnosnog pregleda TASK-6288): šetnja mape zadatka je pratila
+// poveznice (statSync), a uzmi() nije gledao korijen ni vezu — symlink na tuđu isporuku u
+// vlastitoj mapi prolazio je kritičara, iako ga put iz izvještaja i GitCommitGate odbijaju.
+// Uz to je grana mape tražila samo `<baza>/TASK-id/`, a mape su `TASK-id_ime/` (i pod `zadaci/`).
+describe('(g) šetnja mape zadatka ne prati poveznice i nalazi mapu s imenom (TASK-6295)', () => {
+  test('symlink na TUĐU svježu isporuku u vlastitoj mapi se ne prihvaća', () => {
+    const since = Date.now() - 1000
+    const tudja = upisi(join(tmpBaza, 'TASK-9202_tudi', 'izvjestaj.pdf'), MINI_PDF)
+    mkdirSync(join(tmpBaza, 'TASK-9201'), { recursive: true })
+    symlinkSync(tudja, join(tmpBaza, 'TASK-9201', 'ukradeno.pdf'))
+    const found = nadjiIsporuke({ taskId: 'TASK-9201', sinceMs: since, resultText: '' }, cfg())
+    expect(found).toEqual([])
+  })
+
+  test('symlink na direktorij izvan korijena se ne šeće', () => {
+    const since = Date.now() - 1000
+    const vani = upisi(join(dir, 'izvan-korijena', 'tajna.pdf'), MINI_PDF)
+    mkdirSync(join(tmpBaza, 'TASK-9203'), { recursive: true })
+    symlinkSync(join(vani, '..'), join(tmpBaza, 'TASK-9203', 'etc'))
+    const found = nadjiIsporuke({ taskId: 'TASK-9203', sinceMs: since, resultText: '' }, cfg())
+    expect(found).toEqual([])
+  })
+
+  test('mapa zadatka kao poveznica izvan korijena se ne šeće', () => {
+    const since = Date.now() - 1000
+    upisi(join(dir, 'izvan-mapa', 'x.pdf'), MINI_PDF)
+    symlinkSync(join(dir, 'izvan-mapa'), join(tmpBaza, 'TASK-9204'))
+    const found = nadjiIsporuke({ taskId: 'TASK-9204', sinceMs: since, resultText: '' }, cfg())
+    expect(found).toEqual([])
+  })
+
+  test('obična datoteka uz poveznicu se i dalje nalazi', () => {
+    const since = Date.now() - 1000
+    const moja = upisi(join(tmpBaza, 'TASK-9205', 'moj.pdf'), MINI_PDF)
+    symlinkSync(moja, join(tmpBaza, 'TASK-9205', 'kopija.pdf'))
+    const found = nadjiIsporuke({ taskId: 'TASK-9205', sinceMs: since, resultText: '' }, cfg()).map((f) => f.path)
+    expect(found).toEqual([moja])
+  })
+
+  test('mapa s imenom `<baza>/TASK-id_ime/` i `<baza>/zadaci/TASK-id_ime/` se pretražuje', () => {
+    const since = Date.now() - 1000
+    const a = upisi(join(tmpBaza, 'TASK-9206_moj-rad', 'a.pdf'), MINI_PDF)
+    const b = upisi(join(tmpBaza, 'zadaci', 'TASK-9206_drugi-spawn', 'pod', 'b.pdf'), MINI_PDF)
+    upisi(join(tmpBaza, 'zadaci', 'TASK-92060_tudi', 'c.pdf'), MINI_PDF)   // granica ID-a
+    const found = nadjiIsporuke({ taskId: 'TASK-9206', sinceMs: since, resultText: '' }, cfg()).map((f) => f.path).sort()
+    expect(found).toEqual([a, b].sort())
   })
 })

@@ -21,7 +21,7 @@
  *   zatvoren rječnik (`pdftotext`, `ffprobe`) s putom kao argumentom, bez ljuske.
  */
 
-import { existsSync, readdirSync, readSync, openSync, closeSync, realpathSync, statSync } from 'fs'
+import { existsSync, lstatSync, readdirSync, readSync, openSync, closeSync, realpathSync, statSync } from 'fs'
 import { extname, join, resolve, basename } from 'path'
 import { homedir } from 'os'
 import { TM_ROOT } from './paths'
@@ -292,9 +292,33 @@ export interface NadjenaIsporuka { path: string; mtimeMs: number; sizeBytes: num
 
 const PRESKOCI_MAPE = new Set(['node_modules', '.git', 'venv', '.venv', '__pycache__', 'site-packages', '.cache'])
 
+/** Podmape u kojima se traže mape zadataka: sama baza i `zadaci/` ($REGOC_TASK_DIR, CLAUDE.md pr. 26). */
+const MAPE_ZADATAKA = ['', 'zadaci']
+
+/**
+ * Mape zadatka `id` pod bazom: `TASK-id/` i `TASK-id_ime/`, izravno ili pod `zadaci/`.
+ * Poveznica nije mapa zadatka (lstat) — inače `<baza>/TASK-id -> /etc` uvodi tuđe stablo.
+ */
+function mapeZadatka(baza: string, id: string): string[] {
+  const out: string[] = []
+  for (const pod of MAPE_ZADATAKA) {
+    const d = join(baza, pod)
+    let unosi: string[] = []
+    try { unosi = readdirSync(d) } catch { continue }
+    for (const u of unosi) {
+      const m = MAPA_ZADATKA_RE.exec(u)
+      if (!m || m[1].toUpperCase() !== id) continue
+      try { if (lstatSync(join(d, u)).isDirectory()) out.push(join(d, u)) } catch {}
+    }
+  }
+  return out
+}
+
 /**
  * Isporuke koje je OVAJ spawn ostavio izvan nadziranog stabla:
- *   (1) mapa zadatka `<isporukaTmpBaza>/<TASK-id>/` (CLAUDE.md pr. 26 — radne datoteke idu tamo),
+ *   (1) mapa zadatka `<isporukaTmpBaza>/[zadaci/]<TASK-id>[_ime]/` (CLAUDE.md pr. 26 — radne
+ *       datoteke idu tamo); šetnja NE prati poveznice (TASK-6295: symlink na tuđu isporuku ili
+ *       na `/etc` nije rad ovog spawna), a nađeno mora ostati u bazi i ne smije biti tuđe,
  *   (2) putovi spomenuti u izvještaju, ali samo unutar `isporukaKorijeni`.
  * Obje grane traže mtime ≥ start spawna − skew: stara datoteka nije rad ovog spawna.
  */
@@ -316,11 +340,13 @@ export function nadjiIsporuke(
     vidjeno.add(kljuc)
     out.push({ path: p, mtimeMs: st.mtimeMs, sizeBytes: st.size })
   }
+  const nijeTuda = (p: string, korijeni: readonly string[]) =>
+    unutarKorijena(p, korijeni) && vezaIsporuke(p, { taskId: input.taskId, korijeni }).veza !== 'tuda'
 
   const { baza, korijeni } = korijeniIsporuke(cfg)
   const id = String(input.taskId || '').toUpperCase()
   if (/^TASK-\d+$/.test(id)) {
-    const mapa = join(expandHome(baza), id)
+    const bazaPut = expandHome(baza)
     const setaj = (d: string, dubina: number) => {
       if (dubina > 3) return
       let unosi: string[] = []
@@ -328,18 +354,19 @@ export function nadjiIsporuke(
       for (const u of unosi) {
         if (PRESKOCI_MAPE.has(u)) continue
         const p = join(d, u)
-        let st: ReturnType<typeof statSync>
-        try { st = statSync(p) } catch { continue }
+        let st: ReturnType<typeof lstatSync>
+        try { st = lstatSync(p) } catch { continue }
+        if (st.isSymbolicLink()) continue
         if (st.isDirectory()) setaj(p, dubina + 1)
-        else if (jeIsporuka(p, cfg.isporukaEkstenzije)) uzmi(p)
+        else if (jeIsporuka(p, cfg.isporukaEkstenzije) && nijeTuda(p, [bazaPut])) uzmi(p)
       }
     }
-    setaj(mapa, 0)
+    for (const mapa of mapeZadatka(bazaPut, id)) setaj(mapa, 0)
   }
 
   // Put iz izvještaja u mapi DRUGOG zadatka nije rad ovog spawna ni kad je svjež (TASK-5785).
   for (const p of izvuciPutoveIsporuka(input.resultText, cfg.isporukaEkstenzije)) {
-    if (unutarKorijena(p, korijeni) && vezaIsporuke(p, { taskId: input.taskId, korijeni }).veza !== 'tuda') uzmi(p)
+    if (nijeTuda(p, korijeni)) uzmi(p)
   }
   return out
 }
