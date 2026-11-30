@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# pre-push — vratar pusha (TASK-6297).
+#
+# Povod (QA, TASK-5767): uz `core.hooksPath=.githooks` git ne gleda `.git/hooks`, pa je lokalna
+# kuka iz `.git/hooks/pre-push` (provjera tajni + samo main) bila mrtva — push commita s probnom
+# tajnom prošao je s izlazom 0. Kuka zato živi ovdje, a pravila klona dolaze SAMO iz git configa
+# (paket je javan, ovdje nema ničijih putanja):
+#
+#     git config taskmanagerai.pushSamoGrana main
+#         push smije samo na refs/heads/<grana>; brisanje te grane se odbija
+#     git config taskmanagerai.prepushProvjera "<naredba>"
+#         pokreće se kao `<naredba> <raspon> --repo <korijen>` za svaki ref; izlaz ≠ 0 odbija push.
+#         Raspon je `stari..novi`, a za granu koje na remoteu još nema sam `novi`.
+#
+# Bez postavki kuka ne radi ništa. Postavljena provjera koju nije moguće pokrenuti odbija push:
+# tiho preskočena provjera tajni gora je od odbijenog pusha.
+set -uo pipefail
+
+crveno() { printf '\033[31m%s\033[0m\n' "$1" >&2; }
+
+SAMO="$(git config --get taskmanagerai.pushSamoGrana || true)"
+PROVJERA="$(git config --get taskmanagerai.prepushProvjera || true)"
+[ -z "$SAMO" ] && [ -z "$PROVJERA" ] && exit 0
+
+KORIJEN="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+NULA='0000000000000000000000000000000000000000'
+
+while read -r lref lsha rref rsha; do
+  [ -z "${rref:-}" ] && continue
+  if [ -n "$SAMO" ]; then
+    if [ "$rref" != "refs/heads/$SAMO" ]; then
+      crveno "pre-push: ODBIJENO '$rref' — u ovom klonu push smije samo na refs/heads/$SAMO (taskmanagerai.pushSamoGrana)."
+      exit 1
+    fi
+    if [ "$lsha" = "$NULA" ]; then
+      crveno "pre-push: ODBIJENO brisanje '$rref'."
+      exit 1
+    fi
+  fi
+  [ "$lsha" = "$NULA" ] && continue
+  if [ -n "$PROVJERA" ]; then
+    if [ "$rsha" = "$NULA" ]; then raspon="$lsha"; else raspon="$rsha..$lsha"; fi
+    # namjerno bez navodnika: postavka smije biti naredba s argumentima (npr. "bun /put/provjera.ts")
+    # shellcheck disable=SC2086
+    $PROVJERA "$raspon" --repo "$KORIJEN"
+    kod=$?
+    if [ "$kod" -ne 0 ]; then
+      crveno "pre-push: ODBIJENO '$rref' — taskmanagerai.prepushProvjera izlaz $kod (raspon $raspon)."
+      exit 1
+    fi
+  fi
+done
+exit 0

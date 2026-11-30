@@ -1,3 +1,15 @@
+## 2026-11-30 — pre-push vratar u .githooks (TASK-6297)
+
+- `.githooks/pre-push` (novo): uz `core.hooksPath=.githooks` git nikad ne izvodi `.git/hooks/pre-push`,
+  pa je lokalna kuka (provjera tajni + samo main) bila mrtva — push commita s probnom tajnom prolazio je
+  s izlazom 0 (nalaz QA TASK-5767). Pravila klona dolaze samo iz git configa:
+  `taskmanagerai.pushSamoGrana` (push samo na tu granu, brisanje odbijeno) i
+  `taskmanagerai.prepushProvjera` (naredba `<raspon> --repo <korijen>`; izlaz ≠ 0 ili nemoguće
+  pokretanje odbija push). Bez postavki kuka ne radi ništa.
+- `.gitignore`: `/.githooks/post-checkout` — kopija `hooks/git/post-checkout` koju
+  `scripts/brana-radnog-stabla.ts --ugradi` stavlja u `core.hooksPath` nije izvor i ne ide u commit.
+- `tests/pre-push-hook.test.ts`: 11 testova nad pravim `git push` u privremenom repozitoriju i bare originu.
+
 ## 2026-11-08 — vrijednost upita: lanac pripisa projektu, pravila iz konfiguracije (TASK-6043)
 
 - `tools/vrijednost_inputa.py` dobio razred `Pripis` — šest pravila od DOKAZA prema NAGAĐANJU:

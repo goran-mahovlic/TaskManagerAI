@@ -45,6 +45,20 @@ git config taskmanagerai.dopusteniAutori "someone@example.com"     # comma-separ
 
 Anything not on that list is refused.
 
+### `pre-push` — what a clone may push
+
+`.githooks/pre-push` does nothing until a clone opts in, again only through git config:
+
+```bash
+git config taskmanagerai.pushSamoGrana main               # push only to refs/heads/main; deleting it is refused
+git config taskmanagerai.prepushProvjera "<command>"      # run as: <command> <range> --repo <root>
+```
+
+The check command gets `old..new` for every pushed ref (just `new` when the branch is new on the
+remote); a non-zero exit refuses the push. A check that is configured but cannot run also refuses
+it — a silently skipped secret scan is worse than a refused push. Why: with
+`core.hooksPath=.githooks` git never runs `.git/hooks/pre-push`, so a hook kept there is dead.
+
 ## Tests
 
 ```bash

@@ -116,3 +116,6 @@ tools/razvrstaj_prijave.py
 # klon paketa nema cijeli komplet i `install.sh --komplet` pada na manifestu. Što komplet sam ne
 # prati (node_modules/, config/, data/ …) kaže njegov regoc-system/.gitignore.
 !/regoc-system/**
+
+# TASK-6297: kopija hooks/git/post-checkout koju `brana-radnog-stabla.ts --ugradi` stavlja u core.hooksPath
+/.githooks/post-checkout
