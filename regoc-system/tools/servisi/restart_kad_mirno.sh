@@ -49,6 +49,9 @@ set -u
 # u okolini (spawnani agent). Ovaj odgođeni put je upravo ono što brana preporučuje, pa identitet
 # spawna ovdje briše — i da ga restartani daemon/Klaudio ne naslijede.
 unset REGOC_TASK_ID REGOC_PROJECT_ID REGOC_AGENT_ID REGOC_TASK_DIR   # TASK-5414: i radna mapa spawna
+# TASK-6308: bun je na čvoru u ~/.bun/bin (jedinice ga dodaju same). Bez njega u PATH-u restart usluga,
+# StaleCodeCheck i dojava padaju („failed to run command ‘bun’” — proba na node-A 01.12. 09:45).
+export PATH="$HOME/.bun/bin:$HOME/.local/bin:$PATH"
 # TASK-5338: restartani servisi (ploča, Klaudio, daemon kroz manage.sh) dobivaju TMPDIR izvan /tmp
 # iz JEDNOG izvora — ne nasljeđuju mapu spawna koji je ovaj restart zakazao.
 # shellcheck source=okolina-servisa.sh
@@ -94,17 +97,18 @@ TG_SEND="$HOME/.claude/regoc/tools/telegram/tg_send.py"
 PAKET_TM="${RKM_PAKET:-$HOME/TaskManagerAI}"   # čvor: paket TaskManagerAI s vlastitim botom
 javi() {
   # TASK-5345 (ADR-0007 N1): tg_send.py sam čita vjerodajnice glavnog stroja
+  local rc
   if [ -f "$TG_SEND" ]; then
-    ( python3 "$TG_SEND" tekst --group regoc "$1" ) >> "$LOG" 2>&1
+    ( python3 "$TG_SEND" tekst --group regoc "$1" ) >> "$LOG" 2>&1; rc=$?
   # TASK-6308: na čvoru tg_send.py ne postoji (23.11. „can't open file”) — bot i chat čvora iz paketa
   elif [ -f "$PAKET_TM/scripts/posalji-tekst.ts" ]; then
     # token je u postavkama/tajnama čvora, ne u okolini alata → isti omotač kao usluge paketa
     ( cd "$PAKET_TM" && s_rokom 60 bash scripts/s-okolinom.sh --tajne --datoteka config/postavke.env -- \
-        bun scripts/posalji-tekst.ts --tekst "$1" ) >> "$LOG" 2>&1
+        bun scripts/posalji-tekst.ts --tekst "$1" ) >> "$LOG" 2>&1; rc=$?
   else
     log "dojava NIJE poslana (nema ni $TG_SEND ni $PAKET_TM/scripts/posalji-tekst.ts): $1"; return 0
   fi
-  log "javljeno: $1"
+  if [ "$rc" = 0 ]; then log "javljeno: $1"; else log "dojava NIJE poslana (izlaz $rc): $1"; fi
 }
 pauza_post() {   # $1 = JSON tijelo za POST /api/pause; odgovor ide u log
   curl -s -m 15 -X POST "$API/pause" -H 'Content-Type: application/json' -d "$1" >> "$LOG" 2>&1
