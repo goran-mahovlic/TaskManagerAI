@@ -98,7 +98,9 @@ javi() {
     ( python3 "$TG_SEND" tekst --group regoc "$1" ) >> "$LOG" 2>&1
   # TASK-6308: na čvoru tg_send.py ne postoji (23.11. „can't open file”) — bot i chat čvora iz paketa
   elif [ -f "$PAKET_TM/scripts/posalji-tekst.ts" ]; then
-    ( cd "$PAKET_TM" && s_rokom 60 bun scripts/posalji-tekst.ts --tekst "$1" ) >> "$LOG" 2>&1
+    # token je u postavkama/tajnama čvora, ne u okolini alata → isti omotač kao usluge paketa
+    ( cd "$PAKET_TM" && s_rokom 60 bash scripts/s-okolinom.sh --tajne --datoteka config/postavke.env -- \
+        bun scripts/posalji-tekst.ts --tekst "$1" ) >> "$LOG" 2>&1
   else
     log "dojava NIJE poslana (nema ni $TG_SEND ni $PAKET_TM/scripts/posalji-tekst.ts): $1"; return 0
   fi
