@@ -1087,6 +1087,15 @@ korak K2.18-baze-pgvector "lokalni pgvector (zaustavljen)"       k_baze_pgvector
 korak K2.19-baze-hindsight "lokalni Hindsight (zaustavljen)"     k_baze_hindsight 6
 korak K2.20-baze-modeli "modeli bge-m3 + reranker"               k_baze_modeli 4
 korak K2.21-memorija   "prekidači memorija.izvor / rag.izvor"    k_memorija_config 6
+# TASK-6308: zadnja obrana od vječne globalne pauze (restart_kad_mirno.sh umro usred restarta).
+k_rkm_strazar() {
+  [ "$KOMPLET" = 1 ] || { razlog "nije traženo (--komplet)"; return 0; }
+  [ "$OS" = linux ] || { razlog "samo Linux (systemd timer)"; return 0; }
+  naredba "bash scripts/instaliraj-rkm-strazar.sh"
+  local izl; izl="$(TM_KOMPLET_DIR="$KOMPLET_DIR" bash scripts/instaliraj-rkm-strazar.sh $(suho && echo --suho) 2>&1)" || { printf '%s\n' "$izl" | sed 's/^/    /'; return 7; }
+  printf '%s\n' "$izl" | sed 's/^/    /'
+  printf '%s\n' "$izl" | grep -q '^radnji: 0$' && razlog "timer regoc-rkm-strazar već uključen" || promjena
+}
 k_bez_usluga() { razlog "$([ "$BEZ_SERVISA" = 1 ] && echo '--bez-servisa' || echo 'bez --cvor usluge se ne postavljaju (ploča: bash scripts/start.sh)')"; }
 popis_usluga() {   # imena usluga za uvjete (python3: radi i uz --suho prije buna)
   python3 -c 'import json,sys; [print(u["ime"]) for u in json.load(open(sys.argv[1]))["usluge"] if u["uvjet"] in sys.argv[2].split(",")]' \
@@ -1101,6 +1110,7 @@ else
   for SERVIS_IME in $(popis_usluga "$UVJETI"); do
     korak "K2.23-servis-$SERVIS_IME" "usluga regoc-$SERVIS_IME" k_servis 7
   done
+  korak K2.23b-rkm-strazar "stražar globalne pauze (timer)" k_rkm_strazar 7
   USLUGE_PLOCE=1
 fi
 korak K2.24-provjera   "provjera: /health → 200"                 k_provjera 8

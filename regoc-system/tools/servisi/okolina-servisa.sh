@@ -20,8 +20,19 @@
 # Fail-open: ako se mapa ne može stvoriti, ne ispisuje/izvozi ništa — servis se diže dalje,
 # a daemon tada sam sebi postavi TMPDIR (RegocDaemon.ts mainLoop). Pun disk ne smije zaustaviti ploču.
 # Ispit: ~/.claude/regoc/tests/okolina-servisa.test.ts
+#
+# XDG_RUNTIME_DIR (TASK-550): spawn agenta nema ni XDG_RUNTIME_DIR ni DBUS_SESSION_BUS_ADDRESS, pa
+#   `systemctl --user` ne nađe magistralu („Failed to connect to user scope bus via local transport”).
+#   23.11.2026. 06:00 zato je restart_kad_mirno.sh zapisao „restart regoc-taskmanager: NIJE uspio” i
+#   ploča je 7 dana vrtjela kod od 19.11. (popravak TASK-528 nije bio u pogonu). Mjereno 30.11.:
+#   bez varijable `platforma.ts usluga regoc-voice` = „nepoznato”, s njom „active”. Postojeća
+#   vrijednost se NE prepisuje (sesija vlasnika ima svoju), a nepostojeća mapa se preskače.
+#   Ispit: ~/app/tmp/tools/okolina-servisa-bus/okolina-servisa-bus.test.ts
 
 okolina_servisa_parovi() {
+  # Magistrala ide prva i neovisno o tmp-u: pun disk ne smije ostaviti restart bez systemctl-a.
+  local bus="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  [ -d "$bus" ] && printf '%s\n' "XDG_RUNTIME_DIR=$bus"
   local korijen="${REGOC_TMP_ROOT:-$HOME/app/tmp}"
   local tmp="$korijen/servisi/tmp" pip="$korijen/predmemorija/pip"
   mkdir -p "$tmp" "$pip" 2>/dev/null || return 0
