@@ -144,7 +144,10 @@ export class PgVectorAdapter implements RagBackend {
       password: c.password,
       max: c.maxConnections || 10,
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: c.connectionTimeoutMs || 5000
+      connectionTimeoutMillis: c.connectionTimeoutMs || 5000,
+      // TASK-6500: mirujući pool NE drži proces živim — inače CLI visi 30 s nakon upita.
+      // Ploču i daemon drže živima njihovi vlastiti poslužitelji/timeri.
+      allowExitOnIdle: true
     }) as PgPool
     // Greška na NEAKTIVNOJ konekciji (npr. poslužitelj restartan) inače je neuhvaćen
     // 'error' događaj i ruši cijeli proces ploče. Sljedeći upit ionako dobije svoju grešku.
