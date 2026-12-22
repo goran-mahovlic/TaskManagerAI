@@ -159,8 +159,13 @@ const NEGACIJA = /(^|[^\p{L}])(ne|nije|nisu|nismo|nemoj|nemojte|nikako|još|jos)
 /** Usidren oblik zapisa sloja razgovora: `📥 primljeno od <ime> (uid:<n>): „<poruka>”`. */
 const PORUKA_KORISNIKA = /^📥 primljeno od (?!bota\b)[^:(„\n]{1,60} \(uid:(\d+)\): „([^\n]*)$/u
 const NALOG_ZATVARANJA = /\b(zatvori(te)?|zatvorite ga|arhiviraj|otkaži|otkazi|ne treba(mo)?|nije (više )?potreban|više ne treba|odustaj(emo)?|prebacili|odrađeno|riješeno izvan|obriši)\b/i
-/** Riječi koje uz ID u drugom zadatku znače „ovaj ga zamjenjuje”. */
-const NADOMJESTA = /(ponovlj|ponovi|umjesto|nadomje[sš]t|zamjen|preuzima|ponovno)/i
+/**
+ * Riječ zamjene mora UPRAVLJATI ID-om: najviše dvije riječi prije njega („ponovljeni TASK-X”, „umjesto
+ * zadatka TASK-X”, „preuzima posao TASK-X”). Mac 22.12.: „PRJ-033 umjesto PRJ-001 … TASK-270 3/3 pada”
+ * u Dorinoj reviziji TASK-353 nije nadomještanje.
+ */
+const nadomjesta = (id: string) =>
+  new RegExp(`(ponovljen\\p{L}*|ponavlja|umjesto|nadomje[sš]ta\\p{L}*|zamjenjuje|zamjena za|preuzima)\\s+(?:[\\p{L}\\p{N}.,:-]+\\s+){0,2}\\(?${id}\\b`, 'iu')
 
 function nizBiljeski(raw: unknown): string[] {
   return biljeskeSAutorom(raw).map(b => b.note)
@@ -254,7 +259,8 @@ export function skupiDokazeRazine2(db: Db, t: ZadatakR2, o: {
         .map(b => PORUKA_KORISNIKA.exec(b.note.trim())).filter(m => !!m && vlasnici.has(m[1]!)).map(m => m![2]!)
       const odgovori = svi.filter(b => !b.note.trim().startsWith('📥')).map(b => b.note).join('\n')
       const idjevi = new Set(odgovori.match(ID_RE) || [])
-      const nalog = poruke.find(p => NALOG_ZATVARANJA.test(p) && !NEGACIJA.test(p))
+      // Pitanje („Je li sve odrađeno?”) nije nalog — samo izjava ili imperativ.
+      const nalog = poruke.find(p => NALOG_ZATVARANJA.test(p) && !NEGACIJA.test(p) && !/\?\s*["“”»]?\s*$/.test(p.trim()) && !/^\s*(je li|jel|da li|što|sto|kako|zašto)\b/i.test(p))
       if (nalog && reId.test(odgovori) && idjevi.size <= 3) {
         out.push({ vrsta: 'nalog-vlasnika', izvor: String(k.id), tekst: nalog.replace(/\s+/g, ' ').trim().slice(0, 200), jak: true })
       }
@@ -264,10 +270,9 @@ export function skupiDokazeRazine2(db: Db, t: ZadatakR2, o: {
     // Nastavak samo unutar istog projekta (kad su oba zadatka u projektu).
     if (t.projectId && k.project_id && String(t.projectId) !== String(k.project_id)) continue
     const tekst = `${k.title || ''}\n${k.description || ''}`
-    const i = tekst.search(reId)
-    const okolina = i >= 0 ? tekst.slice(Math.max(0, i - 80), i + id.length + 80) : ''
-    if (okolina && NADOMJESTA.test(okolina) && zadnjiRegocStatus(k.result_summary) !== 'BLOCKED') {
-      out.push({ vrsta: 'nastavak', izvor: String(k.id), tekst: okolina.replace(/\s+/g, ' ').trim().slice(0, 200), jak: true })
+    const m = nadomjesta(id).exec(tekst)
+    if (m && zadnjiRegocStatus(k.result_summary) !== 'BLOCKED') {
+      out.push({ vrsta: 'nastavak', izvor: String(k.id), tekst: tekst.slice(Math.max(0, m.index - 40), m.index + m[0].length + 40).replace(/\s+/g, ' ').trim().slice(0, 200), jak: true })
     }
   }
   if (podjela.length > 0 && podjela.every(k => k.status === 'completed' && (!t.projectId || !k.project_id || String(k.project_id) === String(t.projectId)))) {

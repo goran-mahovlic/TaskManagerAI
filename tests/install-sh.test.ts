@@ -336,6 +336,7 @@ describe('install.sh --komplet (regoc-system/ u paketu, TASK-5705)', () => {
       expect(inst).toContain(join(o.home, 'komplet-veza'))
       expect(inst).toContain(dir)
       expect(readFileSync(join(o.tm, 'config/instalacija.env'), 'utf-8')).toContain(`TM_SUSTAV_DIR=${dir}`)
+      expect(readFileSync(join(o.tm, 'config/instalacija.env'), 'utf-8')).toContain(`TM_IZVORNI_PODACI=${join(dir, 'data')}`)
       const r2 = pokreni(o, ARG, { TM_PORT })
       expect(r2.kod).toBe(0)
       expect(koraci(o.tm).find(k => k.korak === 'K2.14-komplet')).toMatchObject({ izlaz: 0, promijenjeno: false })

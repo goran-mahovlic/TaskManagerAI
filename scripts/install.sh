@@ -500,6 +500,9 @@ instalacija_env() {    # sadržaj datoteke koju posjeduje instalacija (prepisuje
   if [ "$KOMPLET" = 1 ] && [ -n "$KOMPLET_DIR" ]; then
     echo "TM_SUSTAV_DIR=$KOMPLET_DIR"
     echo "TM_MODEL_CONFIG=$KOMPLET_DIR/models/model-config.json"
+    # TASK-6570: ploča i daemon kompleta moraju dijeliti ključ zatvarača i dnevnike revizije
+    # (inače ploča traži ključ u $TM_HOME/data, a daemon ga drži u kompletu → 403 za daemon).
+    echo "TM_IZVORNI_PODACI=$KOMPLET_DIR/data"
   fi
   return 0
 }

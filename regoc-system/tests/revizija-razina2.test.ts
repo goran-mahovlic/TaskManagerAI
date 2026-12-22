@@ -215,6 +215,22 @@ describe('skupiDokazeRazine2 — Mac 22.12.2026.', () => {
     }
   })
 
+  test('Mac 22.12.: „umjesto” daleko od ID-a (Dorina revizija) nije nastavak; pitanje „Je li sve odrađeno?” nije nalog', () => {
+    const db = baza()
+    db.prepare("UPDATE tasks SET description = ? WHERE id = 'TASK-353'").run('nalog ide u pretinac PRJ-033 umjesto PRJ-001; TASK-328 QA bez aplikacije; TASK-270 3/3 pada')
+    expect(skupiDokazeRazine2(db as any, zad(db, 'TASK-270'), opts).some(x => x.vrsta === 'nastavak')).toBe(false)
+    db.prepare("UPDATE tasks SET progress_notes = ? WHERE id = 'TASK-199'").run(JSON.stringify([
+      { agent: 'Upravitelj', note: '📥 primljeno od Martina (uid:8935983220): „Je li sve odrađeno?"' }, { agent: 'Upravitelj', note: 'odgovor: TASK-167' }]))
+    expect(skupiDokazeRazine2(db as any, zad(db, 'TASK-167'), opts).some(x => x.vrsta === 'nalog-vlasnika')).toBe(false)
+  })
+
+  test('„umjesto zadatka TASK-200” uz ID jest nastavak', () => {
+    const db = baza()
+    db.prepare("INSERT INTO tasks (id,title,description,status,assignee,tags,blocked_by,blocks,result_summary,progress_notes,project_id,created_at,completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run('TASK-351', 'x', 'Radi se umjesto zadatka TASK-200, s novim nalazima.', 'completed', 'potjeh', '[]', '[]', '[]', 'ok', '[]', 'PRJ-001', '2026-12-21T21:00:00Z', '2026-12-21T22:07:41Z')
+    expect(skupiDokazeRazine2(db as any, zad(db, 'TASK-200'), opts).find(x => x.vrsta === 'nastavak')?.izvor).toBe('TASK-351')
+  })
+
   test('nastavak iz DRUGOG projekta nije dokaz', () => {
     const db = baza()
     db.prepare("INSERT INTO tasks (id,title,description,status,assignee,tags,blocked_by,blocks,result_summary,progress_notes,project_id,created_at,completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
