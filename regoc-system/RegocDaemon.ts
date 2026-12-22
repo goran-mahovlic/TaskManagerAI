@@ -6605,7 +6605,9 @@ async function revidirajBlokirane(db: Database, now: number): Promise<void> {
   const poruke: Array<{ taskId: string; presuda: string; tekst: string }> = []
   // TASK-6570: razina 2 — za presudu `razina2` i za zadatke na koje je razina 2 već pitala vlasnika.
   const nacinR2 = nacinRazine2(n => isEnabled(n, false))
-  const r2Uzivo = nacinR2 === 'on' && live
+  // Razina 2 zatvara i otkazuje — ne u startnoj milosti (baza i servisi se tek dižu); tad samo sjena.
+  const r2Uzivo = nacinR2 === 'on' && live && !okolina.startupGrace
+  if (nacinR2 === 'on' && live && okolina.startupGrace) log('  ⏳ [revizija r2] startna milost — razina 2 ovaj prolaz samo u sjeni')
   const stanjeR2: Record<string, StanjePitanja> = nacinR2 === 'off' ? {} : citajStanjeRazine2()
   const poId = new Map((tasks || []).map(t => [t.id, t]))
   const vlasniciR2 = nacinR2 === 'off' ? [] : await vlasniciCvoraR2()
