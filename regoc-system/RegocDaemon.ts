@@ -6608,6 +6608,7 @@ async function revidirajBlokirane(db: Database, now: number): Promise<void> {
   const r2Uzivo = nacinR2 === 'on' && live
   const stanjeR2: Record<string, StanjePitanja> = nacinR2 === 'off' ? {} : citajStanjeRazine2()
   const poId = new Map((tasks || []).map(t => [t.id, t]))
+  const vlasniciR2 = nacinR2 === 'off' ? [] : await vlasniciCvoraR2()
   for (const d of decisions) {
     broj[d.presuda] = (broj[d.presuda] || 0) + 1
     let ok = false
@@ -6620,7 +6621,7 @@ async function revidirajBlokirane(db: Database, now: number): Promise<void> {
     if (nacinR2 !== 'off' && !ok && (d.presuda === 'razina2' || (stanjeR2[d.taskId] && d.presuda !== 'izuzet'))) {
       const t = poId.get(d.taskId)
       try {
-        const p = presudaRazine2Za(t, d, stanjeR2, config, now)
+        const p = presudaRazine2Za(t, d, stanjeR2, config, now, vlasniciR2)
         let izv = false
         if (r2Uzivo && t) {
           try { izv = await izvediRazinu2(db, t, d, p, stanjeR2, now) } catch (e) { log(`  ⚠️ [revizija r2] ${d.taskId} radnja pala: ${e}`) }
@@ -6658,11 +6659,12 @@ async function revidirajBlokirane(db: Database, now: number): Promise<void> {
 
 /** TASK-6570: dokazi (baza ploče + git + disk) i presuda razine 2 za jedan blokirani zadatak. */
 function presudaRazine2Za(t: BlockedTask | undefined, d: BlockedDecision, stanje: Record<string, StanjePitanja>,
-  config: ReturnType<typeof loadBlockedReviewConfig>, now: number): Razina2Presuda {
+  config: ReturnType<typeof loadBlockedReviewConfig>, now: number, vlasnici: string[]): Razina2Presuda {
   const rdb = new Database(TASKS_DB_PATH, { readonly: true })
   try {
     const dokazi = t ? skupiDokazeRazine2(rdb as any, t as any, {
       commit: () => { const c = provjeriCommit(t as any); return c.prihvaca ? c.refs.map(r => r.sha) : [] },
+      vlasnici,
     }) : []
     // Rizik neovisno o klasi: naslov, opis I razlog, plus projekt pod vlasnikom — svaki pogodak = samo pitanje.
     const r = t ? prepoznajRizik(String(t.title || ''), String((t as any).description || ''), String(t.blockedReason || '')) : null
@@ -6674,6 +6676,16 @@ function presudaRazine2Za(t: BlockedTask | undefined, d: BlockedDecision, stanje
       dokazi, pitano: stanje[d.taskId] ?? null, now, podsjetnikCovjekSati: config.podsjetnikCovjekSati,
     })
   } finally { rdb.close() }
+}
+
+/** TASK-6570: uid-ovi vlasnika čvora s ploče (samo daemonu); kvar ili stara ploča = [] (nema naloga vlasnika). */
+async function vlasniciCvoraR2(): Promise<string[]> {
+  try {
+    const r = await fetch(`${TASK_MANAGER_API.replace(/\/api\/tasks\/?$/, '')}/api/vlasnici-cvora`, { headers: zaglavljaZatvaraca() })
+    if (!r.ok) return []
+    const j = await r.json() as any
+    return Array.isArray(j?.uid) ? j.uid.map(String) : []
+  } catch { return [] }
 }
 
 /**

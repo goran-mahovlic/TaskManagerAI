@@ -2,7 +2,7 @@
  * TASK-6570: ruta kojom razina 2 revizije blokiranih pita vlasnika čvora (kanal ploče čvora).
  */
 import { describe, test, expect } from 'bun:test'
-import { javiVlasniku } from '../src/core/JaviVlasniku'
+import { javiVlasniku, vlasniciCvora } from '../src/core/JaviVlasniku'
 
 const poslano: string[] = []
 const posalji = async (t: string) => { poslano.push(t); return { ok: true } }
@@ -31,5 +31,12 @@ describe('javiVlasniku', () => {
       posalji: async () => ({ ok: false, greska: 'chatId nije postavljen' }) })
     expect(pad.status).toBe(502)
     expect(pad.tijelo.greska).toBe('chatId nije postavljen')
+  })
+})
+
+describe('vlasniciCvora', () => {
+  test('samo daemon; nebrojčani unosi ispadaju', () => {
+    expect(vlasniciCvora('ostali', () => ['1']).status).toBe(403)
+    expect(vlasniciCvora('daemon', () => ['8935983220', '@ime', '']).tijelo).toEqual({ uid: ['8935983220'] })
   })
 })

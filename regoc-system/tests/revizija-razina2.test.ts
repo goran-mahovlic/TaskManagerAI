@@ -168,7 +168,7 @@ function zad(db: Database, id: string): any {
 }
 
 describe('skupiDokazeRazine2 — Mac 22.12.2026.', () => {
-  const opts = { commit: () => [] as string[], postoji: () => null as number | null }
+  const opts = { commit: () => [] as string[], postoji: () => null as number | null, vlasnici: ['8935983220'] }
 
   test('TASK-270: TASK-306 je sličan nasljednik (isti nositelj i projekt, completed, DONE); motka i Dorina revizija nisu', () => {
     const db = baza()
@@ -197,6 +197,12 @@ describe('skupiDokazeRazine2 — Mac 22.12.2026.', () => {
     const db2 = baza()
     db2.prepare("UPDATE tasks SET assignee = 'potjeh' WHERE id = 'TASK-199'").run()
     expect(skupiDokazeRazine2(db2 as any, zad(db2, 'TASK-167'), opts).some(x => x.vrsta === 'nalog-vlasnika')).toBe(false)
+  })
+
+  test('pošiljatelj koji nije vlasnik čvora (ili popis vlasnika nepoznat) → nema naloga', () => {
+    const db = baza()
+    expect(skupiDokazeRazine2(db as any, zad(db, 'TASK-167'), { ...opts, vlasnici: ['111'] }).some(x => x.vrsta === 'nalog-vlasnika')).toBe(false)
+    expect(skupiDokazeRazine2(db as any, zad(db, 'TASK-167'), { ...opts, vlasnici: [] }).some(x => x.vrsta === 'nalog-vlasnika')).toBe(false)
   })
 
   test('negacija („ne zatvori”) i poruka bez uid-a pošiljatelja nisu nalog', () => {

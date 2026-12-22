@@ -196,11 +196,14 @@ export interface ZadatakR2 {
 export function skupiDokazeRazine2(db: Db, t: ZadatakR2, o: {
   commit?: (taskId: string) => string[]
   postoji?: (put: string) => number | null
+  /** uid-ovi vlasnika čvora (ploča: GET /api/vlasnici-cvora). Prazno/nepoznato = nema naloga vlasnika (fail-closed). */
+  vlasnici?: string[]
 } = {}): Razina2Dokaz[] {
   const id = t.id
   const out: Razina2Dokaz[] = []
   const nastao = ms(t.createdAt) || 0
   const reId = new RegExp(`\\b${id}\\b`)
+  const vlasnici = new Set((o.vlasnici || []).map(String))
 
   // 1. Vlastiti izlaz agenta.
   const vlastito = [...nizBiljeski(t.progressNotes), String(t.resultSummary || '')].join('\n')
@@ -248,7 +251,7 @@ export function skupiDokazeRazine2(db: Db, t: ZadatakR2, o: {
       const svi = biljeskeSAutorom(k.progress_notes).filter(b => !AGENT.has(b.agent))
       // Poruka korisnika: sloj razgovora je bilježi s uid-om pošiljatelja; mora biti mlađa od zadatka.
       const poruke = svi.filter(b => !(b.ts && nastao && b.ts <= nastao))
-        .map(b => PORUKA_KORISNIKA.exec(b.note.trim())?.[2] ?? null).filter((x): x is string => x !== null)
+        .map(b => PORUKA_KORISNIKA.exec(b.note.trim())).filter(m => !!m && vlasnici.has(m[1]!)).map(m => m![2]!)
       const odgovori = svi.filter(b => !b.note.trim().startsWith('📥')).map(b => b.note).join('\n')
       const idjevi = new Set(odgovori.match(ID_RE) || [])
       const nalog = poruke.find(p => NALOG_ZATVARANJA.test(p) && !NEGACIJA.test(p))

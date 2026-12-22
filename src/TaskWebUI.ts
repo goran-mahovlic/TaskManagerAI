@@ -63,7 +63,7 @@ import {
   procitajToken, pozivateljZatvaranja, odlukaZatvaranja, tijelo202, zapisiZahtjev, OZNAKA_CEKA,
   ovlastPovrata, zapisiPovrat,
 } from './core/ZatvaranjeKrozDaemon'
-import { javiVlasniku } from './core/JaviVlasniku'   // TASK-6570
+import { javiVlasniku, vlasniciCvora } from './core/JaviVlasniku'   // TASK-6570
 // Integracije (TASK-4800): četiri modula po istom obrascu + orkestrator + ulazni Telegram.
 import {
   loadNextcloudConfig, validateNextcloudPatch, saveNextcloudConfig, stanjeNextcloud,
@@ -18658,6 +18658,10 @@ async function obradiZahtjev(req: Request): Promise<Response | undefined> {
     }
     if (url.pathname.match(/^\/api\/tasks\/[^\/]+\/pitanje$/) && req.method === 'POST') {
       return handleTaskPitanje(url.pathname.split('/')[3], req)
+    }
+    if (url.pathname === '/api/vlasnici-cvora' && req.method === 'GET') {
+      const r = vlasniciCvora(pozivateljZatvaranja(req.headers, procitajToken()), () => ucitajPostavkeTajni().potvrdaUid)
+      return new Response(JSON.stringify(r.tijelo), { status: r.status, headers: { 'Content-Type': 'application/json' } })
     }
     // TASK-6570: razina 2 revizije blokiranih pita vlasnika čvora kanalom ove ploče (samo daemon s ključem).
     if (url.pathname.match(/^\/api\/tasks\/[^\/]+\/javi-vlasniku$/) && req.method === 'POST') {
