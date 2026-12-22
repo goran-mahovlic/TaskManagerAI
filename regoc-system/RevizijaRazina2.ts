@@ -154,7 +154,10 @@ export function zadnjiRegocStatus(tekst: string | null | undefined): string | nu
 
 const ID_RE = /\bTASK-\d+\b/g
 /** Vlasnikova poruka koja zatvara (imperativ ili izjava da je posao gotov / ne treba). */
-const NEGACIJA = /\b(ne|nemoj|nemojte|nikako)\s+(\p{L}+\s+)?$/iu
+/** Svaka negacija u poruci poništava nalog — tada se pita (tekst nije strukturiran odgovor). */
+const NEGACIJA = /(^|[^\p{L}])(ne|nije|nisu|nismo|nemoj|nemojte|nikako|još|jos)(?![\p{L}])/iu
+/** Usidren oblik zapisa sloja razgovora: `📥 primljeno od <ime> (uid:<n>): „<poruka>”`. */
+const PORUKA_KORISNIKA = /^📥 primljeno od (?!bota\b)[^:(„\n]{1,60} \(uid:(\d+)\): „([^\n]*)$/u
 const NALOG_ZATVARANJA = /\b(zatvori(te)?|zatvorite ga|arhiviraj|otkaži|otkazi|ne treba(mo)?|nije (više )?potreban|više ne treba|odustaj(emo)?|prebacili|odrađeno|riješeno izvan|obriši)\b/i
 /** Riječi koje uz ID u drugom zadatku znače „ovaj ga zamjenjuje”. */
 const NADOMJESTA = /(ponovlj|ponovi|umjesto|nadomje[sš]t|zamjen|preuzima|ponovno)/i
@@ -244,10 +247,11 @@ export function skupiDokazeRazine2(db: Db, t: ZadatakR2, o: {
       if (String(k.assignee || '').trim()) continue
       const svi = biljeskeSAutorom(k.progress_notes).filter(b => !AGENT.has(b.agent))
       // Poruka korisnika: sloj razgovora je bilježi s uid-om pošiljatelja; mora biti mlađa od zadatka.
-      const poruke = svi.filter(b => /📥/.test(b.note) && /\(uid:\d+\)/.test(b.note) && !(b.ts && nastao && b.ts <= nastao)).map(b => b.note)
-      const odgovori = svi.filter(b => !/📥/.test(b.note)).map(b => b.note).join('\n')
+      const poruke = svi.filter(b => !(b.ts && nastao && b.ts <= nastao))
+        .map(b => PORUKA_KORISNIKA.exec(b.note.trim())?.[2] ?? null).filter((x): x is string => x !== null)
+      const odgovori = svi.filter(b => !b.note.trim().startsWith('📥')).map(b => b.note).join('\n')
       const idjevi = new Set(odgovori.match(ID_RE) || [])
-      const nalog = poruke.find(p => { const m = NALOG_ZATVARANJA.exec(p); return !!m && !NEGACIJA.test(p.slice(0, m.index)) })
+      const nalog = poruke.find(p => NALOG_ZATVARANJA.test(p) && !NEGACIJA.test(p))
       if (nalog && reId.test(odgovori) && idjevi.size <= 3) {
         out.push({ vrsta: 'nalog-vlasnika', izvor: String(k.id), tekst: nalog.replace(/\s+/g, ' ').trim().slice(0, 200), jak: true })
       }

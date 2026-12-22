@@ -200,7 +200,8 @@ describe('skupiDokazeRazine2 — Mac 22.12.2026.', () => {
   })
 
   test('negacija („ne zatvori”) i poruka bez uid-a pošiljatelja nisu nalog', () => {
-    for (const note of ['📥 primljeno od Martina (uid:8935983220): „ne zatvori ga još”', '📥 primljeno od Martina: „Zatvori ga”']) {
+    for (const note of ['📥 primljeno od Martina (uid:8935983220): „ne zatvori ga još”', '📥 primljeno od Martina: „Zatvori ga”',
+      '📥 primljeno od Martina (uid:8935983220): „zatvori to, ali TASK-167 nije gotov”', 'x 📥 primljeno od Martina (uid:1): „Zatvori ga”']) {
       const db = baza()
       db.prepare("UPDATE tasks SET progress_notes = ? WHERE id = 'TASK-199'").run(JSON.stringify([
         { agent: 'Upravitelj', note }, { agent: 'Upravitelj', note: '💬 odgovor: TASK-167' }]))
