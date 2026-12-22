@@ -204,7 +204,7 @@ import { nadjiPravila } from './PravilaSustava'
 import {
   loadBlockedReviewConfig, nacinRevizije, zadnjiProlazZaPonavljanje, PONOVI_PRESKOCENI_PROLAZ_MS, izmjeriOkolinu, provjeriUzrok, makeBlockedReviewLookup,
   evaluateBlockedTasks, procitajBudzet, provjeriDeployServisa, formatBlockedDecisionLine, zapisRevizije,
-  REVIZIJA_BLOKIRANIH_LOG, provjeriCommit, klasificirajBlokadu, type BlockedDecision, type BlockedTask,
+  REVIZIJA_BLOKIRANIH_LOG, provjeriCommit, prepoznajRizik, type BlockedDecision, type BlockedTask,
 } from './StaleWatchdog'
 import { zaglavljaZatvaraca, presudaZahtjeva } from './ZatvaranjeKrozDaemon'
 // TASK-6570: provedba razine 2 revizije blokiranih (obavljeno → kritičar, nadomješteno → cancelled, inače pitanje vlasniku)
@@ -6664,9 +6664,13 @@ function presudaRazine2Za(t: BlockedTask | undefined, d: BlockedDecision, stanje
     const dokazi = t ? skupiDokazeRazine2(rdb as any, t as any, {
       commit: () => { const c = provjeriCommit(t as any); return c.prihvaca ? c.refs.map(r => r.sha) : [] },
     }) : []
-    const k = t ? klasificirajBlokadu(t, { projektiUvijekGoranu: config.projektiUvijekGoranu, rizikPreteze: config.rizikPretezeUvijek }) : null
+    // Rizik neovisno o klasi: naslov, opis I razlog, plus projekt pod vlasnikom — svaki pogodak = samo pitanje.
+    const r = t ? prepoznajRizik(String(t.title || ''), String((t as any).description || ''), String(t.blockedReason || '')) : null
+    const projekt = String((t as any)?.projectId || '').toLowerCase()
+    const podVlasnikom = !!projekt && (config.projektiUvijekGoranu || []).map(x => String(x).toLowerCase()).includes(projekt)
     return presudiRazina2({
-      taskId: d.taskId, klasa: d.klasa, rizik: k?.rizik ? `${k.rizik.naziv} („${k.rizik.pogodak}”)` : null,
+      taskId: d.taskId, klasa: d.klasa,
+      rizik: r ? `${r.naziv} („${r.pogodak}”)` : podVlasnikom ? `projekt ${projekt} pod vlasnikom` : null,
       dokazi, pitano: stanje[d.taskId] ?? null, now, podsjetnikCovjekSati: config.podsjetnikCovjekSati,
     })
   } finally { rdb.close() }

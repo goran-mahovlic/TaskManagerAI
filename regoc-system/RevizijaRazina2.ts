@@ -69,6 +69,7 @@ export interface Razina2Presuda {
 }
 
 const RIZICNE = ['sustav', 'sigurnost', 'novac', 'vanjsko']
+const LJUDSKE = ['covjek', 'odluka', 'nepoznato']
 const OBAVLJENO: Razina2Vrsta[] = ['izlaz-agenta', 'commit', 'isporuka']
 const NADOMJESTENO: Razina2Vrsta[] = ['nalog-vlasnika', 'nastavak', 'slican-nasljednik']
 export const PRAG_SLICNOSTI = 0.75
@@ -99,12 +100,16 @@ export function presudiRazina2(u: Razina2Ulaz): Razina2Presuda {
   const obavljeno = u.pitano?.kriticarPaoMs ? [] : dokazi.filter(d => OBAVLJENO.includes(d.vrsta) && d.jak)
   if (obavljeno.length > 0) return odl('obavljeno', `posao dokazan: ${obavljeno.map(opisDokaza).join('; ')}`.slice(0, 600))
 
-  const jaki = dokazi.filter(d => NADOMJESTENO.includes(d.vrsta) && d.jak)
+  // Zadatak koji čeka čovjeka terminalno zatvara samo riječ vlasnika; nastavak/podjela ide u pitanje kao dokaz.
+  const ljudska = LJUDSKE.includes(u.klasa)
+  const jaki = dokazi.filter(d => NADOMJESTENO.includes(d.vrsta) && d.jak && (!ljudska || d.vrsta === 'nalog-vlasnika'))
   const slabi = u.klasa === 'prolazno' ? dokazi.filter(d => d.vrsta === 'slican-nasljednik') : []
   const nad = jaki[0] || slabi[0]
   if (nad) return odl('nadomjesteno', `nadomješteno ${nad.izvor} — ${opisDokaza(nad)}`.slice(0, 600), { nadomjestio: nad.izvor })
 
   const slabiOstali = dokazi.filter(d => !d.jak)
+  const sporedni = dokazi.filter(d => d.jak && NADOMJESTENO.includes(d.vrsta))
+  if (sporedni.length) return pitajIliCekaj(`zadatak čeka čovjeka — nastavak/podjela nije dovoljan za samo-zatvaranje (${sporedni.map(opisDokaza).join('; ')})`.slice(0, 600))
   return pitajIliCekaj(slabiOstali.length
     ? `samo slab dokaz (${slabiOstali.map(opisDokaza).join('; ')}) — za zadatak koji čeka čovjeka nije dovoljan`.slice(0, 600)
     : 'nema dokaza da je posao obavljen ili nadomješten')
@@ -149,6 +154,7 @@ export function zadnjiRegocStatus(tekst: string | null | undefined): string | nu
 
 const ID_RE = /\bTASK-\d+\b/g
 /** Vlasnikova poruka koja zatvara (imperativ ili izjava da je posao gotov / ne treba). */
+const NEGACIJA = /\b(ne|nemoj|nemojte|nikako)\s+(\p{L}+\s+)?$/iu
 const NALOG_ZATVARANJA = /\b(zatvori(te)?|zatvorite ga|arhiviraj|otkaži|otkazi|ne treba(mo)?|nije (više )?potreban|više ne treba|odustaj(emo)?|prebacili|odrađeno|riješeno izvan|obriši)\b/i
 /** Riječi koje uz ID u drugom zadatku znače „ovaj ga zamjenjuje”. */
 const NADOMJESTA = /(ponovlj|ponovi|umjesto|nadomje[sš]t|zamjen|preuzima|ponovno)/i
@@ -156,10 +162,10 @@ const NADOMJESTA = /(ponovlj|ponovi|umjesto|nadomje[sš]t|zamjen|preuzima|ponovn
 function nizBiljeski(raw: unknown): string[] {
   return biljeskeSAutorom(raw).map(b => b.note)
 }
-function biljeskeSAutorom(raw: unknown): Array<{ agent: string; note: string }> {
+function biljeskeSAutorom(raw: unknown): Array<{ agent: string; note: string; ts: number }> {
   let v: any = raw
   if (typeof raw === 'string') { try { v = JSON.parse(raw) } catch { return [{ agent: '', note: raw }] } }
-  return Array.isArray(v) ? v.map(b => ({ agent: String(b?.agent ?? '').trim().toLowerCase(), note: String(b?.note ?? b ?? '') })) : []
+  return Array.isArray(v) ? v.map(b => ({ agent: String(b?.agent ?? '').trim().toLowerCase(), note: String(b?.note ?? b ?? ''), ts: ms(b?.timestamp) || 0 })) : []
 }
 /** Bilješku koju je upisao radni agent (PUT progressNotes) razina 2 ne smije čitati kao riječ vlasnika. */
 const AGENT = new Set(UGRADJENI_AGENTI.map(a => a.toLowerCase()))
@@ -237,10 +243,11 @@ export function skupiDokazeRazine2(db: Db, t: ZadatakR2, o: {
       // imenuje baš ovaj zadatak (najviše 3 ID-a — inače je to pregled stanja, ne nalog za njega).
       if (String(k.assignee || '').trim()) continue
       const svi = biljeskeSAutorom(k.progress_notes).filter(b => !AGENT.has(b.agent))
-      const poruke = svi.filter(b => /📥/.test(b.note)).map(b => b.note)
+      // Poruka korisnika: sloj razgovora je bilježi s uid-om pošiljatelja; mora biti mlađa od zadatka.
+      const poruke = svi.filter(b => /📥/.test(b.note) && /\(uid:\d+\)/.test(b.note) && !(b.ts && nastao && b.ts <= nastao)).map(b => b.note)
       const odgovori = svi.filter(b => !/📥/.test(b.note)).map(b => b.note).join('\n')
       const idjevi = new Set(odgovori.match(ID_RE) || [])
-      const nalog = poruke.find(p => NALOG_ZATVARANJA.test(p))
+      const nalog = poruke.find(p => { const m = NALOG_ZATVARANJA.exec(p); return !!m && !NEGACIJA.test(p.slice(0, m.index)) })
       if (nalog && reId.test(odgovori) && idjevi.size <= 3) {
         out.push({ vrsta: 'nalog-vlasnika', izvor: String(k.id), tekst: nalog.replace(/\s+/g, ' ').trim().slice(0, 200), jak: true })
       }
@@ -256,7 +263,7 @@ export function skupiDokazeRazine2(db: Db, t: ZadatakR2, o: {
       out.push({ vrsta: 'nastavak', izvor: String(k.id), tekst: okolina.replace(/\s+/g, ' ').trim().slice(0, 200), jak: true })
     }
   }
-  if (podjela.length > 0 && podjela.every(k => k.status === 'completed')) {
+  if (podjela.length > 0 && podjela.every(k => k.status === 'completed' && (!t.projectId || !k.project_id || String(k.project_id) === String(t.projectId)))) {
     out.push({ vrsta: 'nastavak', izvor: String(podjela[podjela.length - 1].id), tekst: `svi dijelovi podjele (${podjela.map(k => k.id).join(', ')}) completed`, jak: true })
   }
 

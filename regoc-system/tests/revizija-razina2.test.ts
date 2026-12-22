@@ -67,10 +67,13 @@ describe('presudiRazina2 — čista presuda', () => {
     expect(p.nadomjestio).toBe('TASK-199')
   })
 
-  test('jak nastavak (podjela / blockedBy / „ponovljeni”) → nadomješteno TASK-X', () => {
-    const p = presudiRazina2(ulazR2({ klasa: 'covjek', dokazi: [dokaz({ vrsta: 'nastavak', izvor: 'TASK-349' })] }))
+  test('jak nastavak (podjela / „ponovljeni”) → nadomješteno TASK-X; za zadatak koji čeka čovjeka samo pitanje', () => {
+    const p = presudiRazina2(ulazR2({ klasa: 'prolazno', dokazi: [dokaz({ vrsta: 'nastavak', izvor: 'TASK-349' })] }))
     expect(p.ishod).toBe('nadomjesteno')
     expect(p.nadomjestio).toBe('TASK-349')
+    const c = presudiRazina2(ulazR2({ klasa: 'covjek', dokazi: [dokaz({ vrsta: 'nastavak', izvor: 'TASK-349' })] }))
+    expect(c.ishod).toBe('pitanje')
+    expect(c.razlog).toContain('TASK-349')
   })
 
   test('slab dokaz (sličan nasljednik) zatvara SAMO strojni prekid (prolazno)', () => {
@@ -194,6 +197,15 @@ describe('skupiDokazeRazine2 — Mac 22.12.2026.', () => {
     const db2 = baza()
     db2.prepare("UPDATE tasks SET assignee = 'potjeh' WHERE id = 'TASK-199'").run()
     expect(skupiDokazeRazine2(db2 as any, zad(db2, 'TASK-167'), opts).some(x => x.vrsta === 'nalog-vlasnika')).toBe(false)
+  })
+
+  test('negacija („ne zatvori”) i poruka bez uid-a pošiljatelja nisu nalog', () => {
+    for (const note of ['📥 primljeno od Martina (uid:8935983220): „ne zatvori ga još”', '📥 primljeno od Martina: „Zatvori ga”']) {
+      const db = baza()
+      db.prepare("UPDATE tasks SET progress_notes = ? WHERE id = 'TASK-199'").run(JSON.stringify([
+        { agent: 'Upravitelj', note }, { agent: 'Upravitelj', note: '💬 odgovor: TASK-167' }]))
+      expect(skupiDokazeRazine2(db as any, zad(db, 'TASK-167'), opts).some(x => x.vrsta === 'nalog-vlasnika')).toBe(false)
+    }
   })
 
   test('nastavak iz DRUGOG projekta nije dokaz', () => {
