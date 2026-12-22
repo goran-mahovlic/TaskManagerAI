@@ -204,9 +204,14 @@ import { nadjiPravila } from './PravilaSustava'
 import {
   loadBlockedReviewConfig, nacinRevizije, zadnjiProlazZaPonavljanje, PONOVI_PRESKOCENI_PROLAZ_MS, izmjeriOkolinu, provjeriUzrok, makeBlockedReviewLookup,
   evaluateBlockedTasks, procitajBudzet, provjeriDeployServisa, formatBlockedDecisionLine, zapisRevizije,
-  REVIZIJA_BLOKIRANIH_LOG, type BlockedDecision, type BlockedTask,
+  REVIZIJA_BLOKIRANIH_LOG, provjeriCommit, klasificirajBlokadu, type BlockedDecision, type BlockedTask,
 } from './StaleWatchdog'
-import { zaglavljaZatvaraca } from './ZatvaranjeKrozDaemon'
+import { zaglavljaZatvaraca, presudaZahtjeva } from './ZatvaranjeKrozDaemon'
+// TASK-6570: provedba razine 2 revizije blokiranih (obavljeno → kritičar, nadomješteno → cancelled, inače pitanje vlasniku)
+import {
+  nacinRazine2, presudiRazina2, skupiDokazeRazine2, pitanjeRazine2, citajStanjeRazine2, zapisiStanjeRazine2, razina2SmijeZatvoriti,
+  type Razina2Presuda, type StanjePitanja,
+} from './RevizijaRazina2'
 // TASK-3019: preostala dva čistača in_progress taskova pod flagom/dry-runom (SSOT po mehanizmu)
 import { loadZombieRecoveryConfig, evaluateZombieTasks, planZombieActions, withinStartupGrace, extractLiveTaskIds, isActionable as isZombieActionable } from './ZombieRecovery'
 import { loadStaleReaperConfig, evaluateReaperTasks, planReaperActions, isActionable as isReaperActionable } from './StaleReaper'
@@ -6598,6 +6603,11 @@ async function revidirajBlokirane(db: Database, now: number): Promise<void> {
   const broj: Record<string, number> = {}
   let izvedeno = 0
   const poruke: Array<{ taskId: string; presuda: string; tekst: string }> = []
+  // TASK-6570: razina 2 — za presudu `razina2` i za zadatke na koje je razina 2 već pitala vlasnika.
+  const nacinR2 = nacinRazine2(n => isEnabled(n, false))
+  const r2Uzivo = nacinR2 === 'on' && live
+  const stanjeR2: Record<string, StanjePitanja> = nacinR2 === 'off' ? {} : citajStanjeRazine2()
+  const poId = new Map((tasks || []).map(t => [t.id, t]))
   for (const d of decisions) {
     broj[d.presuda] = (broj[d.presuda] || 0) + 1
     let ok = false
@@ -6605,7 +6615,22 @@ async function revidirajBlokirane(db: Database, now: number): Promise<void> {
       try { ok = await izvediPresuduRevizije(db, d, config.klaseUzivo, poruke) } catch (e) { log(`  ⚠️ [revizija] ${d.taskId} radnja pala: ${e}`) }
       if (ok) izvedeno++
     }
-    zapisi(zapisRevizije(d, nacin, ok, now))
+    const zapis = zapisRevizije(d, nacin, ok, now)
+    // Razina 2 ne ide preko radnje razine 1 iz istog prolaza (puštanje, zatvaranje, predaja čovjeku).
+    if (nacinR2 !== 'off' && !ok && (d.presuda === 'razina2' || (stanjeR2[d.taskId] && d.presuda !== 'izuzet'))) {
+      const t = poId.get(d.taskId)
+      try {
+        const p = presudaRazine2Za(t, d, stanjeR2, config, now)
+        let izv = false
+        if (r2Uzivo && t) {
+          try { izv = await izvediRazinu2(db, t, d, p, stanjeR2, now) } catch (e) { log(`  ⚠️ [revizija r2] ${d.taskId} radnja pala: ${e}`) }
+        }
+        Object.assign(zapis, { r2: { ishod: p.ishod, razlog: p.razlog, nadomjestio: p.nadomjestio ?? null,
+          dokazi: p.dokazi.map(x => ({ vrsta: x.vrsta, izvor: x.izvor, jak: x.jak })), nacin: r2Uzivo ? 'live' : 'shadow', izvedeno: izv } })
+        if (p.ishod !== 'ceka') log(`  🔎 [revizija r2 ${r2Uzivo ? (izv ? 'UŽIVO' : 'UŽIVO—nije izvedeno') : 'SJENA'}] ${d.taskId} → ${p.ishod}: ${p.razlog.slice(0, 300)}`)
+      } catch (e) { log(`  ⚠️ [revizija r2] ${d.taskId} presuda pala: ${e}`) }
+    }
+    zapisi(zapis)
     if (d.presuda !== 'ceka' && d.presuda !== 'izuzet') {
       log(`  🔁 [revizija ${live ? (ok ? 'UŽIVO' : 'UŽIVO—nije izvedeno') : 'SJENA'}] ${formatBlockedDecisionLine(d)}`)
     }
@@ -6619,11 +6644,137 @@ async function revidirajBlokirane(db: Database, now: number): Promise<void> {
     for (const t of tekstovi) poslano = queueUserAlarm(db, t) && poslano
     if (poslano) for (const p of poruke) _javljeneRevizije.set(p.taskId, p.presuda)
   }
+  if (r2Uzivo) {
+    // Stanje pitanja samo za zadatke koji su još blokirani — odgovoreno/zatvoreno ispada.
+    for (const id of Object.keys(stanjeR2)) if (!poId.has(id)) delete stanjeR2[id]
+    try { zapisiStanjeRazine2(stanjeR2) } catch (e) { log(`  ⚠️ [revizija r2] stanje nije zapisano: ${e}`) }
+  }
   // Prolaz se bilježi i kad nema presuda — šutnja je kvar („puštanje nije pokretanje”).
   zapisi({ ts: new Date().toISOString(), prolaz: true, nacin: live ? 'live' : 'shadow', blokiranih: decisions.length,
     presude: broj, izvedeno, uzrok: uzrok.razlog, trajanjeMs: Date.now() - t0 })
   log(`  🔁 [revizija ${live ? 'UŽIVO' : 'SJENA'}] ${decisions.length} blokiranih → ${Object.entries(broj).map(([k, v]) => `${k} ${v}`).join(', ')}` +
     `${live ? ` · izvedeno ${izvedeno}` : ''} · ${Date.now() - t0} ms`)
+}
+
+/** TASK-6570: dokazi (baza ploče + git + disk) i presuda razine 2 za jedan blokirani zadatak. */
+function presudaRazine2Za(t: BlockedTask | undefined, d: BlockedDecision, stanje: Record<string, StanjePitanja>,
+  config: ReturnType<typeof loadBlockedReviewConfig>, now: number): Razina2Presuda {
+  const rdb = new Database(TASKS_DB_PATH, { readonly: true })
+  try {
+    const dokazi = t ? skupiDokazeRazine2(rdb as any, t as any, {
+      commit: () => { const c = provjeriCommit(t as any); return c.prihvaca ? c.refs.map(r => r.sha) : [] },
+    }) : []
+    const k = t ? klasificirajBlokadu(t, { projektiUvijekGoranu: config.projektiUvijekGoranu, rizikPreteze: config.rizikPretezeUvijek }) : null
+    return presudiRazina2({
+      taskId: d.taskId, klasa: d.klasa, rizik: k?.rizik ? `${k.rizik.naziv} („${k.rizik.pogodak}”)` : null,
+      dokazi, pitano: stanje[d.taskId] ?? null, now, podsjetnikCovjekSati: config.podsjetnikCovjekSati,
+    })
+  } finally { rdb.close() }
+}
+
+/**
+ * TASK-6570: vlasniku čvora — kanalom PLOČE čvora (njezin telegram.json, isti kao obavijesti zadataka),
+ * ne grupi glavnog sustava. Ploča bez rute (404: starija ploča) → red poruka daemona, ako grupa postoji.
+ */
+async function javiVlasnikuRazine2(db: Database, taskId: string, tekst: string): Promise<boolean> {
+  try {
+    const r = await fetch(`${TASK_MANAGER_API}/${taskId}/javi-vlasniku`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...zaglavljaZatvaraca() }, body: JSON.stringify({ tekst }),
+    })
+    if (r.ok) return true
+    if (r.status !== 404) { log(`  ⚠️ [revizija r2] javi-vlasniku ${taskId} → HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`); return false }
+  } catch (e) { log(`  ⚠️ [revizija r2] javi-vlasniku ${taskId}: ${e}`) }
+  return REGOC_GROUP_FALLBACK ? queueUserAlarm(db, tekst) : false
+}
+
+/** TASK-6570: izvedba ishoda razine 2 uživo. Vraća je li radnja izvedena. */
+async function izvediRazinu2(db: Database, t: BlockedTask, d: BlockedDecision, p: Razina2Presuda,
+  stanje: Record<string, StanjePitanja>, now: number): Promise<boolean> {
+  const api = (put: string, method: string, body?: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${TASK_MANAGER_API}${put}`, { method, headers: { 'Content-Type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+  const tt = t as any
+  const naslov = t.title ? ` „${String(t.title).slice(0, 70)}”` : ''
+  const dokaziTekst = p.dokazi.map(x => `- ${x.vrsta} ${x.izvor}${x.jak ? '' : ' (slab)'}: ${x.tekst}`).join('\n')
+  // Presuda je donesena nad popisom s početka prolaza — prije svake promjene provjeri da je zadatak
+  // i dalje blocked i nepromijenjen (u međuvremenu ga je mogao dirnuti čovjek, razgovor ili razina 1).
+  const jos_blokiran = async (): Promise<boolean> => {
+    try {
+      const r = await api(`/${d.taskId}`, 'GET')
+      const sad = r.ok ? await r.json() as any : null
+      const ok = sad?.status === 'blocked' && (!tt.updatedAt || String(sad.updatedAt) === String(tt.updatedAt))
+      if (!ok) log(`  🔎 [revizija r2] ${d.taskId}: zadatak se promijenio od početka prolaza (${sad?.status ?? '?'}) — preskačem`)
+      return ok
+    } catch { return false }
+  }
+  if (p.ishod !== 'obavljeno' && p.ishod !== 'ceka' && !(await jos_blokiran())) return false
+  switch (p.ishod) {
+    case 'obavljeno': {
+      // Kritičar PRIJE ikakve promjene statusa (isti kritičar kao put zahtjeva zatvaranja, B3), vratar nad
+      // IZVORNIM sažetkom agenta; zatvara se samo uz pass s izvedenom provjerom ili commit iz gita.
+      const ranije = String(tt.resultSummary || '').trim()
+      const sazetak = `${ranije ? `${ranije}\n\n` : ''}Razina 2 revizije blokiranih (TASK-6570) — posao dokazan:\n${dokaziTekst}\n` +
+        `REGOC-STATUS: DONE — posao dokazan (${Array.from(new Set(p.dokazi.map(x => x.vrsta))).join(', ')})`
+      const z: ZahtjevZadatak = { id: d.taskId, status: 'in_progress', assignee: t.assignee, description: tt.description,
+        resultSummary: ranije, tags: (t.tags as string[]) || [], startedAt: tt.startedAt ?? null }
+      const sud = await kriticarZaZahtjev(z, true)
+      const pz = presudaZahtjeva(sud, ranije ? vratarTekstaZahtjeva(ranije, z) : null)
+      const smije = pz.status === 'completed' && razina2SmijeZatvoriti(sud, p.dokazi)
+      if (!smije) {
+        stanje[d.taskId] = { ...(stanje[d.taskId] || { prvoMs: 0, zadnjeMs: 0, puta: 0 }), kriticarPaoMs: now }
+        await api(`/${d.taskId}/biljeska`, 'POST', { note: `revizija-blokiranih (razina 2): dokaz „obavljeno” nije dovoljan za zatvaranje — kritičar ${sud.status} (${sud.provjera} provjera)${pz.blockedReason ? `; ${pz.blockedReason}` : ''}. Sljedeći prolaz: nadomješteno ili pitanje vlasniku.`, author: 'revizija-blokiranih' }).catch(() => null)
+        log(`  🔎 [revizija r2] ${d.taskId}: obavljeno odbijeno (kritičar ${sud.status}, provjera ${sud.provjera})`)
+        return false
+      }
+      if (!(await jos_blokiran())) return false
+      const a = await api(`/${d.taskId}`, 'PUT', { status: 'in_progress', progressNotes: [`revizija-blokiranih (razina 2): ${p.razlog}`] })
+      if (!a.ok) { log(`  ⚠️ [revizija r2] ${d.taskId} → in_progress HTTP ${a.status}`); return false }
+      let zatvoreno = false
+      try {
+        const b = await api(`/${d.taskId}`, 'PUT', { status: 'completed', resultSummary: sazetak, progressNotes: [pz.biljeska] }, zaglavljaZatvaraca())
+        zatvoreno = b.ok
+        if (!b.ok) log(`  ⚠️ [revizija r2] zatvaranje ${d.taskId} → HTTP ${b.status}: ${(await b.text()).slice(0, 200)}`)
+      } finally {
+        if (!zatvoreno) {
+          // Nikad in_progress bez spawna: natrag u blocked s izvornim razlogom (provjeren odgovor).
+          const v = await api(`/${d.taskId}`, 'PUT', { status: 'blocked', blockedReason: t.blockedReason || 'BLOCKED: razina 2 — zatvaranje nije uspjelo' }).catch(() => null)
+          if (!v?.ok) log(`  ❌ [revizija r2] ${d.taskId} NIJE vraćen u blocked (HTTP ${v?.status ?? '—'}) — provjeri ručno`)
+          stanje[d.taskId] = { ...(stanje[d.taskId] || { prvoMs: 0, zadnjeMs: 0, puta: 0 }), kriticarPaoMs: now }
+        }
+      }
+      if (zatvoreno) logEvent(db, 'blocked_r2_completed', d.assignee || 'unassigned', `${d.taskId} ${sud.status}`)
+      return zatvoreno
+    }
+    case 'nadomjesteno': {
+      const r = await api(`/${d.taskId}`, 'PUT', {
+        status: 'cancelled',
+        resultSummary: `Nadomješteno ${p.nadomjestio} — zatvorila revizija blokiranih, razina 2 (TASK-6570). Posao ovog zadatka ` +
+          `pokriven je drugdje; ovaj se ne izvodi.\nDokazi:\n${dokaziTekst}`,
+        progressNotes: [`revizija-blokiranih (razina 2): ${p.razlog}`],
+      }, zaglavljaZatvaraca())
+      if (!r.ok) { log(`  ⚠️ [revizija r2] cancelled ${d.taskId} → HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`); return false }
+      logEvent(db, 'blocked_r2_nadomjesteno', d.assignee || 'unassigned', `${d.taskId} → ${p.nadomjestio}`)
+      await javiVlasnikuRazine2(db, d.taskId, `✅ [revizija] ${d.taskId}${naslov} zatvoren kao nadomješten (${p.nadomjestio}). ${p.razlog.slice(0, 300)}`)
+      return true
+    }
+    case 'pitanje': {
+      const q = pitanjeRazine2({ taskId: d.taskId, title: String(t.title || ''), razlog: String(t.blockedReason || d.razlog), klasa: d.klasa }, p.dokazi)
+      const r = await api(`/${d.taskId}/pitanje`, 'POST', { ...q, by: 'revizija-blokiranih' })
+      if (!r.ok) { log(`  ⚠️ [revizija r2] pitanje ${d.taskId} → HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`); return false }
+      const tekst = `❓ [revizija] ${d.taskId}${naslov}\n${q.pitanje}\n${q.opcije.map((o, i) => `${'ABC'[i]}) ${o}`).join('\n')}\nPreporuka: ${q.preporuka}\nOdgovori npr. „${d.taskId} A”.`
+      const javljeno = await javiVlasnikuRazine2(db, d.taskId, tekst)
+      stanje[d.taskId] = { ...(stanje[d.taskId] || {}), prvoMs: now, zadnjeMs: now, puta: 1 }
+      if (!javljeno) log(`  ⚠️ [revizija r2] ${d.taskId}: pitanje je na ploči, ali dojava vlasniku nije poslana`)
+      return true
+    }
+    case 'podsjetnik': {
+      const s = stanje[d.taskId]!
+      const javljeno = await javiVlasnikuRazine2(db, d.taskId, `⏰ [revizija] podsjetnik ${s.puta}: ${d.taskId}${naslov} i dalje čeka tvoju odluku (A zatvori / B nastavi / C čekaj).`)
+      stanje[d.taskId] = { ...s, zadnjeMs: now, puta: s.puta + 1 }
+      return javljeno
+    }
+    default:
+      return false
+  }
 }
 
 /** Jedna radnja revizije uživo. Vraća je li radnja stvarno izvedena (ide u dnevnik kao `izvedeno`). */

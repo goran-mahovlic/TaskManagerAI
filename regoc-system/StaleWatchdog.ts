@@ -400,6 +400,17 @@ export function redriveIzOznaka(tags: unknown): number {
   return n
 }
 
+/**
+ * TASK-6570: brojač FailRequeuea (`pokusaj:<n>`). Kad je potrošen, a `prolazno` nije uživo,
+ * `pusti` se nikad ne izvede — presuda bi bila „pusti” svaki sat zauvijek (TASK-270 na Macu).
+ */
+const POKUSAJ_TAG = /^pokusaj:(\d+)$/
+export function pokusajIzOznaka(tags: unknown): number {
+  let n = 0
+  for (const t of listaOznaka(tags)) { const m = POKUSAJ_TAG.exec(t.trim()); if (m) n = Math.max(n, Number(m[1])) }
+  return n
+}
+
 export function withRedriveTag(tags: unknown, n: number): string[] {
   const out: string[] = []
   for (const t of listaOznaka(tags)) {
@@ -882,6 +893,12 @@ export function decideBlockedTask(task: BlockedTask, u: BlockedReviewInput): Blo
   if (prestar) return odl('razina2', `u blocked ${Math.floor(danaUBlocked)} d (> ${cfg.najstarijiZaAutomatskiDana} d) — vjerojatno zastarjelo`)
   if (u.rjesenoDrugdje) return odl('razina2', `kandidat „riješeno drugdje”: ${u.rjesenoDrugdje} (completed) spominje ovaj zadatak`)
   if (ASSIGNEE_BEZ_AGENTA.includes(assignee)) return odl('razina2', `assignee '${assignee || '—'}' nije agent koji se može pustiti`)
+  // TASK-6570: FailRequeue je već potrošio svoje pokušaje, a `prolazno` nije uživo — puštanje se ne bi
+  // izvelo nikad. Razina 2 provjerava je li posao obavljen/nadomješten ili pita vlasnika.
+  const pokusaj = pokusajIzOznaka(tags)
+  if (pokusaj >= cfg.maxRedrive && !cfg.klaseUzivo.includes('prolazno')) {
+    return odl('razina2', `FailRequeue potrošen (pokusaj:${pokusaj}/${cfg.maxRedrive}), a prolazno nije uživo — razina 2: obavljeno, nadomješteno ili pitanje`)
+  }
   if (redrive >= cfg.maxRedrive) return goranu('covjek', `${redrive}/${cfg.maxRedrive} puštanja potrošeno`, 'strop')
   // TASK-5959: na pretplati USD nije naplata (CLI ga računa po cjeniku API-ja) — mjerilo je kvota, a nju
   // drže vrata autonomije u `uzrokNestao`. Novčana vrata ostaju samo uz API ključ.

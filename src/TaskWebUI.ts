@@ -63,6 +63,7 @@ import {
   procitajToken, pozivateljZatvaranja, odlukaZatvaranja, tijelo202, zapisiZahtjev, OZNAKA_CEKA,
   ovlastPovrata, zapisiPovrat,
 } from './core/ZatvaranjeKrozDaemon'
+import { javiVlasniku } from './core/JaviVlasniku'   // TASK-6570
 // Integracije (TASK-4800): četiri modula po istom obrascu + orkestrator + ulazni Telegram.
 import {
   loadNextcloudConfig, validateNextcloudPatch, saveNextcloudConfig, stanjeNextcloud,
@@ -18657,6 +18658,19 @@ async function obradiZahtjev(req: Request): Promise<Response | undefined> {
     }
     if (url.pathname.match(/^\/api\/tasks\/[^\/]+\/pitanje$/) && req.method === 'POST') {
       return handleTaskPitanje(url.pathname.split('/')[3], req)
+    }
+    // TASK-6570: razina 2 revizije blokiranih pita vlasnika čvora kanalom ove ploče (samo daemon s ključem).
+    if (url.pathname.match(/^\/api\/tasks\/[^\/]+\/javi-vlasniku$/) && req.method === 'POST') {
+      const taskId = url.pathname.split('/')[3]!
+      let tijelo: unknown = {}
+      try { tijelo = await req.json() } catch { /* provjera slijedi */ }
+      const r = await javiVlasniku({
+        taskId, tijelo, pozivatelj: pozivateljZatvaranja(req.headers, procitajToken()),
+        postoji: id => !!taskManager.getTask(id),
+        posalji: html => posaljiTelegramPoruku(html),
+        log: m => console.log(m),
+      })
+      return new Response(JSON.stringify(r.tijelo), { status: r.status, headers: { 'Content-Type': 'application/json' } })
     }
     if (url.pathname === '/api/upute/stanje' && req.method === 'GET') return jsonResp(taskManager.taskInstructionSummary())
     if (url.pathname.match(/^\/api\/tasks\/[^\/]+\/uputa$/) && req.method === 'POST') {

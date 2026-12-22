@@ -1,3 +1,21 @@
+## 2026-12-22 — revizija blokiranih: razina 2 se provodi (TASK-6570)
+
+- Kvar (Mac, 22.12.): presuda `razina2` bila je samo oznaka — nitko je nije izvodio ni dobio pitanje
+  (TASK-167 44 dana), a `prolazno` s `pokusaj:3` svaki je sat davao `pusti` koji se nije izveo (TASK-270).
+- `regoc-system/RevizijaRazina2.ts` (novo): dokazi (zadnji REGOC-STATUS, commit iz gita, isporuka iz
+  opisa, nalog vlasnika iz traga razgovora, nastavak/podjela, sličan nasljednik) → ishod
+  obavljeno (kritičar pass s izvedenom provjerom ili commit iz gita) · nadomješteno (cancelled
+  „nadomješteno TASK-X” s dokazima; slab dokaz samo za `prolazno`) · JEDNO pitanje vlasniku čvora +
+  podsjetnik po `podsjetnikCovjekSati`. Rizik nikad terminalno.
+- `StaleWatchdog.ts` / `src/core/RevizijaBlokiranih.ts`: `prolazno` s `pokusaj:N ≥ maxRedrive`, a
+  `prolazno` nije uživo → `razina2`.
+- `RegocDaemon.ts`: izvedba iza prekidača `revizijaRazina2` (sjena, polje `r2` u
+  revizija_blokiranih.jsonl) i `revizijaRazina2Live`; stanje pitanja u `data/revizija_razina2.json`.
+- Ploča: `POST /api/tasks/:id/javi-vlasniku` (samo daemon) → Telegram chat čvora (postavke ploče) —
+  daemon čvora nema vlastitu grupu (`chatRegoc` = 0 na Macu).
+- Testovi: `regoc-system/tests/revizija-razina2.test.ts` (26), `tests/javi-vlasniku-6570.test.ts` (3),
+  `tests/revizija-pokusaj-6570.test.ts` (3).
+
 ## 2026-11-30 — šetnja mape zadatka ne prati poveznice, nalazi `TASK-id_ime/` (TASK-6295)
 
 - `src/core/Isporuka.ts` `nadjiIsporuke` (nalaz P2 sigurnosnog pregleda TASK-6288): šetnja mape
